@@ -1,0 +1,6 @@
+{
+  "name": "DompetKu",
+  "description": "Aplikasi pencatat keuangan pribadi offline-first berbahasa Indonesia dengan Room, grafik Canvas, anggaran bulanan, dompet, ekspor/impor CSV, dan asisten AI Gemini opsional.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
