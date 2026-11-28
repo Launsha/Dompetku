@@ -26,16 +26,29 @@ jobs:
       - name: Find project folder
         id: proj
         run: |
-          echo "=== Isi repo ==="
-          ls -la
           S=$(find . -maxdepth 3 \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1)
           if [ -z "$S" ]; then
-            echo "settings.gradle tidak ditemukan, proyek Android tidak ada di repo"
+            echo "settings.gradle tidak ditemukan"
             exit 1
           fi
           D=$(dirname "$S")
           echo "Folder proyek: $D"
           echo "dir=$D" >> "$GITHUB_OUTPUT"
+          for f in build.gradle.kts settings.gradle.kts gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties; do
+            echo "=== $D/$f ==="
+            cat "$D/$f" 2>/dev/null || echo "(tidak ada)"
+          done
+          V=current
+          P="$D/gradle/wrapper/gradle-wrapper.properties"
+          if [ -f "$P" ]; then
+            V=$(grep distributionUrl "$P" | sed -E 's/.*gradle-([0-9][0-9.]*)(-rc-[0-9]+)?-(bin|all)\.zip.*/\1/')
+          fi
+          case "$V" in
+            [0-9]*) ;;
+            *) V=current ;;
+          esac
+          echo "Versi Gradle yang dipakai: $V"
+          echo "gradle_version=$V" >> "$GITHUB_OUTPUT"
           if [ -f "$D/gradlew" ]; then
             chmod +x "$D/gradlew"
             echo "wrapper=yes" >> "$GITHUB_OUTPUT"
@@ -47,17 +60,17 @@ jobs:
         if: steps.proj.outputs.wrapper == 'no'
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.10.2
+          gradle-version: ${{ steps.proj.outputs.gradle_version }}
 
       - name: Build debug APK (pakai gradlew)
         if: steps.proj.outputs.wrapper == 'yes'
         working-directory: ${{ steps.proj.outputs.dir }}
-        run: ./gradlew assembleDebug --stacktrace
+        run: ./gradlew assembleDebug --stacktrace --info
 
       - name: Build debug APK (pakai Gradle langsung)
         if: steps.proj.outputs.wrapper == 'no'
         working-directory: ${{ steps.proj.outputs.dir }}
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug --stacktrace --info
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
