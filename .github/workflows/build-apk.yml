@@ -34,10 +34,6 @@ jobs:
           D=$(dirname "$S")
           echo "Folder proyek: $D"
           echo "dir=$D" >> "$GITHUB_OUTPUT"
-          for f in build.gradle.kts settings.gradle.kts gradle/libs.versions.toml gradle/wrapper/gradle-wrapper.properties; do
-            echo "=== $D/$f ==="
-            cat "$D/$f" 2>/dev/null || echo "(tidak ada)"
-          done
           V=current
           P="$D/gradle/wrapper/gradle-wrapper.properties"
           if [ -f "$P" ]; then
@@ -56,6 +52,20 @@ jobs:
             echo "wrapper=no" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Buat debug.keystore
+        run: |
+          D="${{ steps.proj.outputs.dir }}"
+          echo "=== Konfigurasi signing di proyek ==="
+          grep -n -A8 'debugConfig' "$D/app/build.gradle.kts" || echo "(tidak ditemukan)"
+          if [ ! -f "$D/debug.keystore" ]; then
+            keytool -genkeypair -v \
+              -keystore "$D/debug.keystore" \
+              -storepass android -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
       - name: Setup Gradle (hanya jika tidak ada gradlew)
         if: steps.proj.outputs.wrapper == 'no'
         uses: gradle/actions/setup-gradle@v4
@@ -65,12 +75,12 @@ jobs:
       - name: Build debug APK (pakai gradlew)
         if: steps.proj.outputs.wrapper == 'yes'
         working-directory: ${{ steps.proj.outputs.dir }}
-        run: ./gradlew assembleDebug --stacktrace --info
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Build debug APK (pakai Gradle langsung)
         if: steps.proj.outputs.wrapper == 'no'
         working-directory: ${{ steps.proj.outputs.dir }}
-        run: gradle assembleDebug --stacktrace --info
+        run: gradle assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
