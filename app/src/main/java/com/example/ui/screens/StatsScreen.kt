@@ -52,6 +52,7 @@ import com.example.ui.components.BudgetEditDialog
 import com.example.ui.components.CategoryPieChart
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.MonthlyBarChart
+import com.example.ui.theme.LocalDompetAppearance
 import com.example.ui.theme.LocalDompetColors
 import com.example.util.CategoryIconMapper
 import com.example.util.CurrencyFormatter
@@ -65,10 +66,13 @@ fun StatsScreen(
     onNextMonth: () -> Unit,
     onAnalyzeMonth: () -> Unit,
     onOpenTanyaAi: () -> Unit,
+    onOpenAddTransaction: () -> Unit,
+    onOpenSettings: () -> Unit,
     onUpsertBudget: (categoryId: Long, monthlyLimit: Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     var activeTab by remember(initialTab) { mutableIntStateOf(initialTab) }
     var editingBudgetCategory by remember { mutableStateOf<CategoryEntity?>(null) }
 
@@ -76,7 +80,6 @@ fun StatsScreen(
         uiState.categories.filter { it.type == "EXPENSE" || it.type == "BOTH" }
     }
     val budgetMap = remember(uiState.budgets) { uiState.budgets.associateBy { it.categoryId } }
-    // Use selectedMonthBudgetProgressList so users can browse Past Budget History across months!
     val progressMap = remember(uiState.selectedMonthBudgetProgressList) {
         uiState.selectedMonthBudgetProgressList.associateBy { it.category.id }
     }
@@ -106,6 +109,7 @@ fun StatsScreen(
                 MonthSelectorPill(
                     year = uiState.selectedYear,
                     monthZeroBased = uiState.selectedMonth,
+                    monthStartDay = uiState.aiSettings.monthStartDay,
                     onPrev = onPreviousMonth,
                     onNext = onNextMonth
                 )
@@ -155,11 +159,11 @@ fun StatsScreen(
                     item {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(appearance.largeRadius),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 1.dp
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(modifier = Modifier.padding(appearance.cardPadding)) {
                                 Text(
                                     text = "Pengeluaran per Kategori",
                                     style = MaterialTheme.typography.titleMedium,
@@ -170,7 +174,9 @@ fun StatsScreen(
                                     EmptyStateView(
                                         icon = Icons.Rounded.PieChart,
                                         title = "Belum Ada Pengeluaran",
-                                        subtitle = "Belum ada pengeluaran tercatat pada bulan ini."
+                                        subtitle = "Belum ada pengeluaran tercatat pada periode ini.",
+                                        actionLabel = "Tambah transaksi pertama",
+                                        onAction = onOpenAddTransaction
                                     )
                                 } else {
                                     CategoryPieChart(
@@ -185,11 +191,11 @@ fun StatsScreen(
                     item {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(appearance.largeRadius),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 1.dp
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(modifier = Modifier.padding(appearance.cardPadding)) {
                                 Text(
                                     text = "Pemasukan vs Pengeluaran (6 Bulan)",
                                     style = MaterialTheme.typography.titleMedium,
@@ -200,7 +206,9 @@ fun StatsScreen(
                                     EmptyStateView(
                                         icon = Icons.Rounded.BarChart,
                                         title = "Belum Ada Data Grafik",
-                                        subtitle = "Catat transaksi untuk melihat tren 6 bulan."
+                                        subtitle = "Catat transaksi untuk melihat tren 6 bulan.",
+                                        actionLabel = "Tambah transaksi pertama",
+                                        onAction = onOpenAddTransaction
                                     )
                                 } else {
                                     MonthlyBarChart(bars = uiState.sixMonthBars)
@@ -210,12 +218,13 @@ fun StatsScreen(
                     }
 
                     item {
+                        val hasKey = uiState.aiSettings.apiKey.isNotBlank()
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(appearance.largeRadius),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(modifier = Modifier.padding(appearance.cardPadding)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
@@ -231,44 +240,58 @@ fun StatsScreen(
                                 }
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Privasi terjaga: hanya total agregat per kategori yang dikirim, tanpa catatan pribadi.",
+                                    text = if (!hasKey) {
+                                        "Atur API key di Pengaturan untuk mengaktifkan analisis keuangan berbasis AI."
+                                    } else {
+                                        "Privasi terjaga: hanya total agregat per kategori yang dikirim, tanpa catatan pribadi."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Button(
-                                        onClick = onAnalyzeMonth,
-                                        enabled = monthlyInsightState !is MonthlyInsightUiState.Loading,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(48.dp)
-                                            .testTag("analyze_month_btn"),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        if (monthlyInsightState is MonthlyInsightUiState.Loading) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                                color = MaterialTheme.colorScheme.onPrimary
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Menganalisis...")
-                                        } else {
-                                            Text("Analisis bulan ini")
-                                        }
-                                    }
-
+                                if (!hasKey) {
                                     OutlinedButton(
-                                        onClick = onOpenTanyaAi,
-                                        modifier = Modifier.height(48.dp),
-                                        shape = RoundedCornerShape(14.dp)
+                                        onClick = onOpenSettings,
+                                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                                        shape = RoundedCornerShape(appearance.smallRadius)
                                     ) {
-                                        Text("Tanya AI")
+                                        Text("Atur API key di Pengaturan")
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = onAnalyzeMonth,
+                                            enabled = monthlyInsightState !is MonthlyInsightUiState.Loading,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("analyze_month_btn"),
+                                            shape = RoundedCornerShape(appearance.smallRadius)
+                                        ) {
+                                            if (monthlyInsightState is MonthlyInsightUiState.Loading) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(18.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Menganalisis...")
+                                            } else {
+                                                Text("Analisis bulan ini")
+                                            }
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = onOpenTanyaAi,
+                                            modifier = Modifier.height(48.dp),
+                                            shape = RoundedCornerShape(appearance.smallRadius)
+                                        ) {
+                                            Text("Tanya AI")
+                                        }
                                     }
                                 }
 
@@ -343,11 +366,15 @@ fun StatsScreen(
                 }
             } else {
                 // Past & Current Budget History Tab
-                val selMonthLabel = CurrencyFormatter.formatMonthYear(uiState.selectedYear, uiState.selectedMonth)
+                val selMonthLabel = CurrencyFormatter.formatPeriodRangeLabel(
+                    uiState.selectedYear,
+                    uiState.selectedMonth,
+                    uiState.aiSettings.monthStartDay
+                )
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(appearance.sectionSpacing)
                 ) {
                     item {
                         Text(
@@ -360,15 +387,15 @@ fun StatsScreen(
                     items(expenseCategories, key = { it.id }) { category ->
                         val budget = budgetMap[category.id]
                         val progress = progressMap[category.id]
-                        val catColor = CategoryIconMapper.colorForCategory(category.name)
+                        val catColor = CategoryIconMapper.colorForCategory(category)
 
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
+                            shape = RoundedCornerShape(appearance.cardRadius),
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 1.dp
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
+                            Column(modifier = Modifier.padding(appearance.cardPadding)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -452,9 +479,10 @@ private fun SummaryMiniStat(
     accentColor: androidx.compose.ui.graphics.Color,
     modifier: Modifier = Modifier
 ) {
+    val appearance = LocalDompetAppearance.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {

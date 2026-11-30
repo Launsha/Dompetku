@@ -21,6 +21,7 @@ import com.example.data.local.entity.WalletEntity
 import com.example.data.remote.GeminiAiRepository
 import com.example.data.remote.ReceiptScanDraft
 import com.example.data.remote.SmartEntryDraft
+import com.example.data.repository.DataSection
 import com.example.data.repository.DompetRepository
 import com.example.data.repository.SplitAllocation
 import com.example.util.CategoryIconMapper
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -197,6 +199,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 repository.ensureSeeded()
+                val initialSettings = repository.settingsFlow.first()
+                CurrencyFormatter.setActiveFormatKey(initialSettings.currencyFormatKey)
+                selectedYearMonth.value = CurrencyFormatter.activeYearMonthForDay(initialSettings.monthStartDay)
                 DompetWorkScheduler.scheduleRecurringTasks(appContext)
             } catch (e: Exception) {
                 loadError.value = e.localizedMessage ?: "Gagal memuat data awal."
@@ -252,16 +257,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val error = arr[5] as String?
 
         val splitsByTxId = ext.splits.groupBy { it.transactionId }
-        val nowCal = Calendar.getInstance()
-        val nowYear = nowCal.get(Calendar.YEAR)
-        val nowMonth = nowCal.get(Calendar.MONTH)
-        val (curStart, curEnd) = CurrencyFormatter.monthRangeMillis(nowYear, nowMonth)
+        CurrencyFormatter.setActiveFormatKey(settings.currencyFormatKey)
+        val startDay = settings.monthStartDay
+        val (curYear, curMonth) = CurrencyFormatter.activeYearMonthForDay(startDay)
+        val (curStart, curEnd) = CurrencyFormatter.monthRangeMillis(curYear, curMonth, startDay)
 
         var curIncome = 0L
         var curExpense = 0L
         val curExpenseByCategory = mutableMapOf<Long, Long>()
 
-        val (selStart, selEnd) = CurrencyFormatter.monthRangeMillis(selYear, selMonth)
+        val (selStart, selEnd) = CurrencyFormatter.monthRangeMillis(selYear, selMonth, startDay)
         var selIncome = 0L
         var selExpense = 0L
         val selExpenseByCategory = mutableMapOf<Long, Long>()
@@ -343,7 +348,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val y = cal.get(Calendar.YEAR)
             val m = cal.get(Calendar.MONTH)
-            val (mStart, mEnd) = CurrencyFormatter.monthRangeMillis(y, m)
+            val (mStart, mEnd) = CurrencyFormatter.monthRangeMillis(y, m, startDay)
             var inc = 0L
             var exp = 0L
             for (tx in core.transactions) {
@@ -653,10 +658,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addCustomCategory(name: String, type: String) {
+    fun addCustomCategory(
+        name: String,
+        type: String,
+        icon: String = "lainnya",
+        colorHex: String = "#64748B"
+    ) {
         viewModelScope.launch {
             try {
-                repository.addCustomCategory(name = name, type = type)
+                repository.addCustomCategory(name = name, type = type, icon = icon, colorHex = colorHex)
                 _snackbarEvents.tryEmit(SnackbarEvent("Kategori \"$name\" ditambahkan"))
             } catch (e: Exception) {
                 _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menambah kategori."))
@@ -664,11 +674,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateCategory(category: CategoryEntity) {
+        viewModelScope.launch {
+            try {
+                repository.updateCategory(category)
+                _snackbarEvents.tryEmit(SnackbarEvent("Kategori \"${category.name}\" diperbarui"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal memperbarui kategori."))
+            }
+        }
+    }
+
+    fun reorderCategories(ordered: List<CategoryEntity>) {
+        viewModelScope.launch {
+            runCatching { repository.reorderCategories(ordered) }
+        }
+    }
+
+    fun deleteCategorySafely(categoryId: Long) {
+        viewModelScope.launch {
+            try {
+                repository.deleteCategorySafely(categoryId)
+                _snackbarEvents.tryEmit(SnackbarEvent("Kategori dihapus"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menghapus kategori."))
+            }
+        }
+    }
+
     // Category Rules
     fun saveCategoryRule(keyword: String, categoryId: Long) {
         viewModelScope.launch {
-            repository.saveCategoryRule(keyword, categoryId)
-            _snackbarEvents.tryEmit(SnackbarEvent("Aturan \"$keyword\" disimpan"))
+            try {
+                repository.saveCategoryRule(keyword, categoryId)
+                _snackbarEvents.tryEmit(SnackbarEvent("Aturan \"$keyword\" disimpan"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menyimpan aturan."))
+            }
         }
     }
 
@@ -681,8 +723,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Savings Goals
     fun saveSavingsGoal(goal: SavingsGoalEntity) {
         viewModelScope.launch {
-            repository.saveSavingsGoal(goal)
-            _snackbarEvents.tryEmit(SnackbarEvent("Target tabungan disimpan"))
+            try {
+                repository.saveSavingsGoal(goal)
+                _snackbarEvents.tryEmit(SnackbarEvent("Target tabungan disimpan"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menyimpan target tabungan."))
+            }
         }
     }
 
@@ -694,19 +740,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun adjustSavingsGoal(goalId: Long, delta: Long) {
+        if (delta == 0L) return
         viewModelScope.launch {
-            repository.adjustSavingsGoal(goalId, delta)
-            val label = if (delta >= 0) "Tabungan ditambah" else "Tabungan ditarik"
-            _snackbarEvents.tryEmit(SnackbarEvent("$label ${CurrencyFormatter.formatRupiah(kotlin.math.abs(delta))}"))
+            try {
+                repository.adjustSavingsGoal(goalId, delta)
+                val label = if (delta >= 0) "Tabungan ditambah" else "Tabungan ditarik"
+                _snackbarEvents.tryEmit(SnackbarEvent("$label ${CurrencyFormatter.formatRupiah(kotlin.math.abs(delta))}"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal memperbarui tabungan."))
+            }
         }
     }
 
     // Recurring Bills
     fun saveRecurringBill(bill: RecurringBillEntity) {
         viewModelScope.launch {
-            repository.saveRecurringBill(bill)
-            DompetWorkScheduler.scheduleRecurringTasks(appContext)
-            _snackbarEvents.tryEmit(SnackbarEvent("Tagihan berulang disimpan"))
+            try {
+                repository.saveRecurringBill(bill)
+                DompetWorkScheduler.scheduleRecurringTasks(appContext)
+                _snackbarEvents.tryEmit(SnackbarEvent("Tagihan berulang disimpan"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menyimpan tagihan."))
+            }
         }
     }
 
@@ -719,17 +774,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun payRecurringBillNow(billId: Long) {
         viewModelScope.launch {
-            repository.payRecurringBillNow(billId)
-            DompetGlanceWidget.refreshAll(appContext)
-            _snackbarEvents.tryEmit(SnackbarEvent("Tagihan dibayar & dicatat sebagai transaksi"))
+            try {
+                repository.payRecurringBillNow(billId)
+                DompetGlanceWidget.refreshAll(appContext)
+                _snackbarEvents.tryEmit(SnackbarEvent("Tagihan dibayar & dicatat sebagai transaksi"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal membayar tagihan."))
+            }
         }
     }
 
     // Debts
     fun saveDebt(debt: DebtEntity) {
         viewModelScope.launch {
-            repository.saveDebt(debt)
-            _snackbarEvents.tryEmit(SnackbarEvent("Catatan hutang/piutang disimpan"))
+            try {
+                repository.saveDebt(debt)
+                _snackbarEvents.tryEmit(SnackbarEvent("Catatan hutang/piutang disimpan"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menyimpan catatan."))
+            }
         }
     }
 
@@ -742,29 +805,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recordDebtPayment(debtId: Long, paymentAmount: Long) {
         viewModelScope.launch {
-            repository.recordDebtPayment(debtId, paymentAmount)
-            _snackbarEvents.tryEmit(SnackbarEvent("Pembayaran ${CurrencyFormatter.formatRupiah(paymentAmount)} dicatat"))
+            try {
+                repository.recordDebtPayment(debtId, paymentAmount)
+                _snackbarEvents.tryEmit(SnackbarEvent("Pembayaran ${CurrencyFormatter.formatRupiah(paymentAmount)} dicatat"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal mencatat pembayaran."))
+            }
         }
     }
 
     // AI: Smart Entry
     fun parseSmartEntry(sentence: String) {
         val state = uiState.value
-        if (!state.aiSettings.aiEnabled) {
-            _smartEntryState.value = SmartEntryUiState.Error(
-                "Asisten AI sedang nonaktif. Aktifkan terlebih dahulu di menu Pengaturan."
-            )
+        if (state.aiSettings.apiKey.isBlank()) {
+            _smartEntryState.value = SmartEntryUiState.Error("Atur API key di Pengaturan")
             return
         }
-        if (state.aiSettings.apiKey.isBlank()) {
+        if (!state.aiSettings.aiEnabled) {
             _smartEntryState.value = SmartEntryUiState.Error(
-                "API Key Gemini belum diisi. Masukkan API Key Anda di Pengaturan."
+                "Asisten AI sedang nonaktif. Aktifkan di Pengaturan."
             )
             return
         }
         if (sentence.isBlank()) {
             _smartEntryState.value = SmartEntryUiState.Error(
-                "Tulis kalimat transaksi dulu, misal: \"makan siang 25rb di warteg kemarin\"."
+                "Masukkan kalimat transaksi terlebih dahulu."
             )
             return
         }
@@ -792,17 +857,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // AI: Receipt Scan (in-memory only, compressed <= 1024px, never stored)
     fun scanReceiptUri(tempUri: Uri, onTempCleanup: () -> Unit) {
         val state = uiState.value
+        if (state.aiSettings.apiKey.isBlank()) {
+            onTempCleanup()
+            _receiptScanState.value = ReceiptScanUiState.Error("Atur API key di Pengaturan")
+            return
+        }
         if (!state.aiSettings.aiEnabled) {
             onTempCleanup()
             _receiptScanState.value = ReceiptScanUiState.Error(
                 "Asisten AI nonaktif. Aktifkan di Pengaturan atau isi manual."
-            )
-            return
-        }
-        if (state.aiSettings.apiKey.isBlank()) {
-            onTempCleanup()
-            _receiptScanState.value = ReceiptScanUiState.Error(
-                "API Key Gemini belum diisi. Isi manual atau atur di Pengaturan."
             )
             return
         }
@@ -901,16 +964,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun analyzeSelectedMonth() {
         val state = uiState.value
-        val monthLabel = CurrencyFormatter.formatMonthYear(state.selectedYear, state.selectedMonth)
+        val monthLabel = CurrencyFormatter.formatPeriodRangeLabel(
+            state.selectedYear,
+            state.selectedMonth,
+            state.aiSettings.monthStartDay
+        )
+        if (state.aiSettings.apiKey.isBlank()) {
+            _monthlyInsightState.value = MonthlyInsightUiState.Error("Atur API key di Pengaturan")
+            return
+        }
         if (!state.aiSettings.aiEnabled) {
             _monthlyInsightState.value = MonthlyInsightUiState.Error(
                 "Asisten AI sedang nonaktif. Aktifkan di Pengaturan untuk melihat analisis."
-            )
-            return
-        }
-        if (state.aiSettings.apiKey.isBlank()) {
-            _monthlyInsightState.value = MonthlyInsightUiState.Error(
-                "API Key Gemini belum diisi. Masukkan API Key Anda di menu Pengaturan."
             )
             return
         }
@@ -943,20 +1008,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val userMsg = TanyaAiMessage(id = System.nanoTime(), isUser = true, text = trimmed)
         _tanyaAiMessages.value = _tanyaAiMessages.value + userMsg
 
+        if (state.aiSettings.apiKey.isBlank()) {
+            _tanyaAiMessages.value = _tanyaAiMessages.value + TanyaAiMessage(
+                id = System.nanoTime(),
+                isUser = false,
+                text = "Atur API key di Pengaturan",
+                isError = true
+            )
+            return
+        }
         if (!state.aiSettings.aiEnabled) {
             _tanyaAiMessages.value = _tanyaAiMessages.value + TanyaAiMessage(
                 id = System.nanoTime(),
                 isUser = false,
                 text = "Asisten AI sedang nonaktif. Aktifkan di Pengaturan untuk bertanya.",
-                isError = true
-            )
-            return
-        }
-        if (state.aiSettings.apiKey.isBlank()) {
-            _tanyaAiMessages.value = _tanyaAiMessages.value + TanyaAiMessage(
-                id = System.nanoTime(),
-                isUser = false,
-                text = "API Key Gemini belum diisi. Masukkan API Key Anda di menu Pengaturan.",
                 isError = true
             )
             return
@@ -992,14 +1057,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val categoryMap = state.categories.associateBy { it.id }
         val sb = StringBuilder()
 
+        val startDay = state.aiSettings.monthStartDay
         // Monthly totals per category for last 3 months (NO raw notes)
         sb.appendLine("RINGKASAN PER BULAN (Total Agregat Saja, Tanpa Catatan):")
+        val (baseYear, baseMonth) = CurrencyFormatter.activeYearMonthForDay(startDay)
         for (offset in 0..2) {
-            val cal = Calendar.getInstance().apply { add(Calendar.MONTH, -offset) }
+            val cal = Calendar.getInstance().apply {
+                set(Calendar.YEAR, baseYear)
+                set(Calendar.MONTH, baseMonth)
+                set(Calendar.DAY_OF_MONTH, 1)
+                add(Calendar.MONTH, -offset)
+            }
             val y = cal.get(Calendar.YEAR)
             val m = cal.get(Calendar.MONTH)
-            val (start, end) = CurrencyFormatter.monthRangeMillis(y, m)
-            val label = CurrencyFormatter.formatMonthYear(y, m)
+            val (start, end) = CurrencyFormatter.monthRangeMillis(y, m, startDay)
+            val label = CurrencyFormatter.formatPeriodRangeLabel(y, m, startDay)
             var inc = 0L
             var exp = 0L
             val byCat = mutableMapOf<String, Long>()
@@ -1012,8 +1084,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     byCat[catName] = (byCat[catName] ?: 0L) + tx.amount
                 }
             }
-            val catDetail = byCat.entries.joinToString(", ") { "${it.key}: Rp ${it.value}" }.ifEmpty { "-" }
-            sb.appendLine("- $label -> Pemasukan: Rp $inc, Pengeluaran: Rp $exp, Kategori: [$catDetail]")
+            val catDetail = byCat.entries.joinToString(", ") {
+                "${it.key}: ${CurrencyFormatter.formatRupiah(it.value)}"
+            }.ifEmpty { "-" }
+            sb.appendLine(
+                "- $label -> Pemasukan: ${CurrencyFormatter.formatRupiah(inc)}, Pengeluaran: ${CurrencyFormatter.formatRupiah(exp)}, Kategori: [$catDetail]"
+            )
         }
 
         sb.appendLine("\nANGGARAN BULAN INI:")
@@ -1021,7 +1097,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sb.appendLine("- Belum ada anggaran")
         } else {
             state.currentBudgetProgressList.forEach { b ->
-                sb.appendLine("- ${b.category.name}: terpakai Rp ${b.spent} dari batas Rp ${b.monthlyLimit} (${b.percent}%)")
+                sb.appendLine(
+                    "- ${b.category.name}: terpakai ${CurrencyFormatter.formatRupiah(b.spent)} dari batas ${CurrencyFormatter.formatRupiah(b.monthlyLimit)} (${b.percent}%)"
+                )
             }
         }
 
@@ -1030,13 +1108,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sb.appendLine("- Belum ada target tabungan")
         } else {
             state.savingsGoals.forEach { g ->
-                sb.appendLine("- ${g.name}: terkumpul Rp ${g.savedAmount} dari target Rp ${g.targetAmount}")
+                sb.appendLine(
+                    "- ${g.name}: terkumpul ${CurrencyFormatter.formatRupiah(g.savedAmount)} dari target ${CurrencyFormatter.formatRupiah(g.targetAmount)}"
+                )
             }
         }
         return sb.toString()
     }
 
-    // Settings actions
+    // Onboarding & Data Management
+    fun completeOnboarding(
+        walletName: String,
+        walletIcon: String,
+        openingBalance: Long,
+        aiEnabled: Boolean,
+        apiKey: String
+    ) {
+        viewModelScope.launch {
+            try {
+                if (walletName.isNotBlank()) {
+                    repository.saveWallet(
+                        WalletEntity(
+                            name = walletName.trim(),
+                            balance = openingBalance.coerceAtLeast(0L),
+                            icon = walletIcon
+                        )
+                    )
+                }
+                repository.setAiEnabled(aiEnabled)
+                if (apiKey.isNotBlank()) {
+                    repository.setGeminiApiKey(apiKey)
+                }
+                repository.setCompletedOnboarding(true)
+                DompetGlanceWidget.refreshAll(appContext)
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menyelesaikan pengaturan awal."))
+            }
+        }
+    }
+
+    fun deleteSectionData(section: DataSection) {
+        viewModelScope.launch {
+            try {
+                repository.deleteSectionData(section, appContext)
+                DompetGlanceWidget.refreshAll(appContext)
+                _snackbarEvents.tryEmit(SnackbarEvent("Data ${section.label} berhasil dihapus"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menghapus data."))
+            }
+        }
+    }
+
+    fun deleteAllUserData() {
+        viewModelScope.launch {
+            try {
+                repository.deleteAllUserData(appContext)
+                DompetGlanceWidget.refreshAll(appContext)
+                _snackbarEvents.tryEmit(SnackbarEvent("Semua data telah dihapus"))
+            } catch (e: Exception) {
+                _snackbarEvents.tryEmit(SnackbarEvent(e.localizedMessage ?: "Gagal menghapus semua data."))
+            }
+        }
+    }
+
+    // Settings & Theme Customization actions
     fun setAiEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setAiEnabled(enabled) }
     }
@@ -1067,8 +1202,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.setBlockScreenshots(block) }
     }
 
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch { repository.setThemeMode(mode) }
+    }
+
     fun setAccentColorKey(key: String) {
         viewModelScope.launch { repository.setAccentColorKey(key) }
+    }
+
+    fun setCustomAccentHex(hex: String) {
+        viewModelScope.launch { repository.setCustomAccentHex(hex) }
+    }
+
+    fun setDynamicColorEnabled(enabled: Boolean) {
+        viewModelScope.launch { repository.setDynamicColorEnabled(enabled) }
+    }
+
+    fun setFontSizeScale(scaleKey: String) {
+        viewModelScope.launch { repository.setFontSizeScale(scaleKey) }
+    }
+
+    fun setCornerRoundness(roundnessKey: String) {
+        viewModelScope.launch { repository.setCornerRoundness(roundnessKey) }
+    }
+
+    fun setCardDensity(densityKey: String) {
+        viewModelScope.launch { repository.setCardDensity(densityKey) }
+    }
+
+    fun setCurrencyFormatKey(formatKey: String) {
+        viewModelScope.launch {
+            CurrencyFormatter.setActiveFormatKey(formatKey)
+            repository.setCurrencyFormatKey(formatKey)
+            DompetGlanceWidget.refreshAll(appContext)
+        }
+    }
+
+    fun setFirstDayOfWeek(dayOfWeek: Int) {
+        viewModelScope.launch { repository.setFirstDayOfWeek(dayOfWeek) }
+    }
+
+    fun setMonthStartDay(day: Int) {
+        viewModelScope.launch {
+            repository.setMonthStartDay(day)
+            selectedYearMonth.value = CurrencyFormatter.activeYearMonthForDay(day)
+            _monthlyInsightState.value = MonthlyInsightUiState.Idle
+        }
+    }
+
+    fun setHomeLayoutConfig(config: String) {
+        viewModelScope.launch { repository.setHomeLayoutConfig(config) }
     }
 
     fun setDailyNudge(enabled: Boolean, hour: Int, minute: Int) {

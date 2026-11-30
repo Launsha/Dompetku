@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import android.content.Context
 import androidx.room.withTransaction
 import com.example.data.datastore.AiSettings
 import com.example.data.datastore.SettingsDataStore
@@ -21,10 +22,11 @@ import com.example.util.ParsedCsvData
 import com.example.util.RecurringBillHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.Calendar
+import java.io.File
 import kotlin.math.abs
 
 data class CsvImportSummary(
@@ -37,6 +39,14 @@ data class SplitAllocation(
     val categoryId: Long,
     val amount: Long
 )
+
+enum class DataSection(val label: String) {
+    TRANSACTIONS("Transaksi"),
+    BUDGETS("Anggaran"),
+    GOALS("Target Tabungan"),
+    DEBTS("Hutang & Piutang"),
+    BILLS("Tagihan Berulang")
+}
 
 class DompetRepository(
     private val database: DompetDatabase,
@@ -68,362 +78,43 @@ class DompetRepository(
     val categoryRulesFlow: Flow<List<CategoryRuleEntity>> = categoryRuleDao.observeAll()
     val settingsFlow: Flow<AiSettings> = settingsDataStore.settingsFlow
 
+    /**
+     * Fresh install opens with EMPTY data (no dummy wallets, transactions, budgets, goals, bills, debts, presets, or rules).
+     * Keeps ONLY the 8 default categories.
+     */
     suspend fun ensureSeeded() = withContext(Dispatchers.IO) {
         seedMutex.withLock {
-            val isFreshInstall = categoryDao.count() == 0 && walletDao.count() == 0
-
-            if (isFreshInstall) {
-                database.withTransaction {
-                    val defaultCategories = listOf(
-                        CategoryEntity(name = "Makan", icon = "makan", type = "EXPENSE", isDefault = true),
-                        CategoryEntity(name = "Transport", icon = "transport", type = "EXPENSE", isDefault = true),
-                        CategoryEntity(name = "Belanja", icon = "belanja", type = "EXPENSE", isDefault = true),
-                        CategoryEntity(name = "Tagihan", icon = "tagihan", type = "EXPENSE", isDefault = true),
-                        CategoryEntity(name = "Hiburan", icon = "hiburan", type = "EXPENSE", isDefault = true),
-                        CategoryEntity(name = "Kesehatan", icon = "kesehatan", type = "EXPENSE", isDefault = true),
-                        CategoryEntity(name = "Gaji", icon = "gaji", type = "INCOME", isDefault = true),
-                        CategoryEntity(name = "Lainnya", icon = "lainnya", type = "BOTH", isDefault = true)
-                    )
-                    val catIds = categoryDao.insertAll(defaultCategories)
-                    val catByName = defaultCategories.mapIndexed { idx, c -> c.name to catIds[idx] }.toMap()
-
-                    val defaultWallets = listOf(
-                        WalletEntity(name = "Tunai", balance = 720_000L, icon = "tunai"),
-                        WalletEntity(name = "Bank", balance = 6_850_000L, icon = "bank"),
-                        WalletEntity(name = "E-Wallet", balance = 1_180_000L, icon = "ewallet")
-                    )
-                    val walletIds = walletDao.insertAll(defaultWallets)
-                    val tunaiId = walletIds[0]
-                    val bankId = walletIds[1]
-                    val ewalletId = walletIds[2]
-
-                    val sampleBudgets = listOf(
-                        BudgetEntity(categoryId = catByName.getValue("Makan"), monthlyLimit = 1_500_000L),
-                        BudgetEntity(categoryId = catByName.getValue("Transport"), monthlyLimit = 600_000L),
-                        BudgetEntity(categoryId = catByName.getValue("Belanja"), monthlyLimit = 1_000_000L),
-                        BudgetEntity(categoryId = catByName.getValue("Tagihan"), monthlyLimit = 900_000L)
-                    )
-                    budgetDao.insertAll(sampleBudgets)
-
-                    fun daysAgo(days: Int, hour: Int = 12): Long {
-                        return Calendar.getInstance().apply {
-                            add(Calendar.DAY_OF_YEAR, -days)
-                            set(Calendar.HOUR_OF_DAY, hour)
-                            set(Calendar.MINUTE, 15)
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }.timeInMillis
-                    }
-
-                    fun monthsAgo(months: Int, dayOfMonth: Int): Long {
-                        return Calendar.getInstance().apply {
-                            add(Calendar.MONTH, -months)
-                            set(Calendar.DAY_OF_MONTH, dayOfMonth.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH)))
-                            set(Calendar.HOUR_OF_DAY, 10)
-                            set(Calendar.MINUTE, 0)
-                            set(Calendar.SECOND, 0)
-                            set(Calendar.MILLISECOND, 0)
-                        }.timeInMillis
-                    }
-
-                    val sampleTransactions = listOf(
-                        TransactionEntity(
-                            type = TransactionType.INCOME,
-                            amount = 8_500_000L,
-                            categoryId = catByName.getValue("Gaji"),
-                            walletId = bankId,
-                            note = "Gaji bulanan kantor",
-                            dateMillis = daysAgo(20, 9),
-                            tags = "gaji,rutin"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 850_000L,
-                            categoryId = catByName.getValue("Tagihan"),
-                            walletId = bankId,
-                            note = "Listrik PLN & WiFi rumah",
-                            dateMillis = daysAgo(14, 10),
-                            tags = "rumah,bulanan"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 540_000L,
-                            categoryId = catByName.getValue("Belanja"),
-                            walletId = bankId,
-                            note = "Belanja kebutuhan rumah bulanan",
-                            dateMillis = daysAgo(10, 16),
-                            tags = "rumah"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 380_000L,
-                            categoryId = catByName.getValue("Makan"),
-                            walletId = ewalletId,
-                            note = "Stok lauk & makan minggu lalu",
-                            dateMillis = daysAgo(7, 19),
-                            tags = "makan"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 185_000L,
-                            categoryId = catByName.getValue("Kesehatan"),
-                            walletId = bankId,
-                            note = "Vitamin & cek kesehatan rutin",
-                            dateMillis = daysAgo(5, 11)
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 290_000L,
-                            categoryId = catByName.getValue("Transport"),
-                            walletId = ewalletId,
-                            note = "Isi BBM & tol dalam kota",
-                            dateMillis = daysAgo(3, 8),
-                            tags = "kerja"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 145_000L,
-                            categoryId = catByName.getValue("Hiburan"),
-                            walletId = ewalletId,
-                            note = "Nonton bioskop akhir pekan",
-                            dateMillis = daysAgo(2, 20),
-                            tags = "weekend"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 215_000L,
-                            categoryId = catByName.getValue("Transport"),
-                            walletId = tunaiId,
-                            note = "Ojek online & parkir mingguan",
-                            dateMillis = daysAgo(1, 18),
-                            tags = "kerja"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 42_000L,
-                            categoryId = catByName.getValue("Makan"),
-                            walletId = tunaiId,
-                            note = "Makan siang nasi padang & es teh",
-                            dateMillis = daysAgo(0, 12),
-                            tags = "siang,kerja"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 28_000L,
-                            categoryId = catByName.getValue("Makan"),
-                            walletId = ewalletId,
-                            note = "Kopi susu gula aren pagi",
-                            dateMillis = daysAgo(0, 9),
-                            tags = "kopi"
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.INCOME,
-                            amount = 8_200_000L,
-                            categoryId = catByName.getValue("Gaji"),
-                            walletId = bankId,
-                            note = "Gaji bulan lalu",
-                            dateMillis = monthsAgo(1, 2)
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 4_150_000L,
-                            categoryId = catByName.getValue("Belanja"),
-                            walletId = bankId,
-                            note = "Pengeluaran rutin bulan lalu",
-                            dateMillis = monthsAgo(1, 15)
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.INCOME,
-                            amount = 7_900_000L,
-                            categoryId = catByName.getValue("Gaji"),
-                            walletId = bankId,
-                            note = "Gaji 2 bulan lalu",
-                            dateMillis = monthsAgo(2, 2)
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 3_680_000L,
-                            categoryId = catByName.getValue("Makan"),
-                            walletId = ewalletId,
-                            note = "Pengeluaran 2 bulan lalu",
-                            dateMillis = monthsAgo(2, 18)
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.INCOME,
-                            amount = 8_000_000L,
-                            categoryId = catByName.getValue("Gaji"),
-                            walletId = bankId,
-                            note = "Gaji 3 bulan lalu",
-                            dateMillis = monthsAgo(3, 2)
-                        ),
-                        TransactionEntity(
-                            type = TransactionType.EXPENSE,
-                            amount = 4_400_000L,
-                            categoryId = catByName.getValue("Tagihan"),
-                            walletId = bankId,
-                            note = "Pengeluaran 3 bulan lalu",
-                            dateMillis = monthsAgo(3, 14)
-                        )
-                    )
-                    transactionDao.insertAll(sampleTransactions)
-
-                    // Seed initial Savings Goals
-                    val sixMonthsAhead = Calendar.getInstance().apply { add(Calendar.MONTH, 6) }.timeInMillis
-                    val threeMonthsAhead = Calendar.getInstance().apply { add(Calendar.MONTH, 3) }.timeInMillis
-                    savingsGoalDao.insertAll(
-                        listOf(
-                            SavingsGoalEntity(
-                                name = "Dana Darurat",
-                                targetAmount = 15_000_000L,
-                                savedAmount = 6_500_000L,
-                                deadlineMillis = sixMonthsAhead,
-                                icon = "bank"
-                            ),
-                            SavingsGoalEntity(
-                                name = "Liburan Keluarga",
-                                targetAmount = 5_000_000L,
-                                savedAmount = 1_800_000L,
-                                deadlineMillis = threeMonthsAhead,
-                                icon = "hiburan"
-                            )
-                        )
-                    )
-
-                    // Seed Recurring Bills (one due in 2 days so it appears on Home)
-                    val dueSoonDay = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 2) }
-                        .get(Calendar.DAY_OF_MONTH)
-                    recurringBillDao.insertAll(
-                        listOf(
-                            RecurringBillEntity(
-                                name = "Internet WiFi Rumah",
-                                amount = 350_000L,
-                                categoryId = catByName.getValue("Tagihan"),
-                                walletId = bankId,
-                                dueDay = dueSoonDay,
-                                repeat = "MONTHLY",
-                                reminderDaysBefore = 3,
-                                isActive = true
-                            ),
-                            RecurringBillEntity(
-                                name = "Langganan Musik & Video",
-                                amount = 89_000L,
-                                categoryId = catByName.getValue("Hiburan"),
-                                walletId = ewalletId,
-                                dueDay = ((dueSoonDay + 10 - 1) % 28) + 1,
-                                repeat = "MONTHLY",
-                                reminderDaysBefore = 2,
-                                isActive = true
-                            )
-                        )
-                    )
-
-                    // Seed Debts
-                    val nextWeek = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, 7) }.timeInMillis
-                    debtDao.insertAll(
-                        listOf(
-                            DebtEntity(
-                                personName = "Budi (Talangan Makan)",
-                                amount = 250_000L,
-                                paidAmount = 0L,
-                                type = "OWED_TO_ME",
-                                dueDateMillis = nextWeek,
-                                isPaid = false
-                            ),
-                            DebtEntity(
-                                personName = "Rina (Patungan Kado)",
-                                amount = 150_000L,
-                                paidAmount = 50_000L,
-                                type = "I_OWE",
-                                dueDateMillis = nextWeek,
-                                isPaid = false
-                            )
-                        )
-                    )
-                }
+            if (categoryDao.count() == 0) {
+                insertDefaultCategories()
                 settingsDataStore.markSeeded()
             }
-
-            // Seed default presets & rules if missing (supports migrated v1->v2 DBs seamlessly)
-            if (quickPresetDao.count() == 0 || categoryRuleDao.count() == 0) {
-                val categories = categoryDao.getAllOnce()
-                val wallets = walletDao.getAllOnce()
-                if (categories.isNotEmpty() && wallets.isNotEmpty()) {
-                    val catByName = categories.associateBy { it.name.lowercase() }
-                    val fallbackCatId = categories.first().id
-                    val tunaiId = wallets.firstOrNull { it.name.equals("Tunai", ignoreCase = true) }?.id ?: wallets.first().id
-                    val ewalletId = wallets.firstOrNull { it.name.equals("E-Wallet", ignoreCase = true) }?.id ?: wallets.first().id
-
-                    if (quickPresetDao.count() == 0) {
-                        quickPresetDao.insertAll(
-                            listOf(
-                                QuickPresetEntity(
-                                    label = "Kopi 15.000",
-                                    type = TransactionType.EXPENSE.name,
-                                    amount = 15_000L,
-                                    categoryId = catByName["makan"]?.id ?: fallbackCatId,
-                                    walletId = ewalletId,
-                                    note = "Kopi harian"
-                                ),
-                                QuickPresetEntity(
-                                    label = "Makan 25.000",
-                                    type = TransactionType.EXPENSE.name,
-                                    amount = 25_000L,
-                                    categoryId = catByName["makan"]?.id ?: fallbackCatId,
-                                    walletId = tunaiId,
-                                    note = "Makan siang"
-                                ),
-                                QuickPresetEntity(
-                                    label = "Parkir 5.000",
-                                    type = TransactionType.EXPENSE.name,
-                                    amount = 5_000L,
-                                    categoryId = catByName["transport"]?.id ?: fallbackCatId,
-                                    walletId = tunaiId,
-                                    note = "Parkir"
-                                )
-                            )
-                        )
-                    }
-
-                    if (categoryRuleDao.count() == 0) {
-                        val rules = buildList {
-                            catByName["transport"]?.id?.let { id ->
-                                add(CategoryRuleEntity(keyword = "gojek", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "grab", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "bensin", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "parkir", categoryId = id))
-                            }
-                            catByName["makan"]?.id?.let { id ->
-                                add(CategoryRuleEntity(keyword = "kopi", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "warteg", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "makan", categoryId = id))
-                            }
-                            catByName["belanja"]?.id?.let { id ->
-                                add(CategoryRuleEntity(keyword = "indomaret", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "alfamart", categoryId = id))
-                            }
-                            catByName["tagihan"]?.id?.let { id ->
-                                add(CategoryRuleEntity(keyword = "pln", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "listrik", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "wifi", categoryId = id))
-                            }
-                            catByName["kesehatan"]?.id?.let { id ->
-                                add(CategoryRuleEntity(keyword = "apotek", categoryId = id))
-                                add(CategoryRuleEntity(keyword = "dokter", categoryId = id))
-                            }
-                        }
-                        if (rules.isNotEmpty()) {
-                            categoryRuleDao.insertAll(rules)
-                        }
-                    }
-                }
+            // Existing upgrades that already have user wallets/transactions skip onboarding automatically
+            val currentSettings = settingsDataStore.settingsFlow.first()
+            if (!currentSettings.hasCompletedOnboarding && walletDao.count() > 0) {
+                settingsDataStore.setCompletedOnboarding(true)
             }
         }
+    }
+
+    private suspend fun insertDefaultCategories() {
+        val defaultCategories = listOf(
+            CategoryEntity(name = "Makan", icon = "makan", type = "EXPENSE", isDefault = true, colorHex = "#F97316", sortOrder = 0),
+            CategoryEntity(name = "Transport", icon = "transport", type = "EXPENSE", isDefault = true, colorHex = "#0EA5E9", sortOrder = 1),
+            CategoryEntity(name = "Belanja", icon = "belanja", type = "EXPENSE", isDefault = true, colorHex = "#8B5CF6", sortOrder = 2),
+            CategoryEntity(name = "Tagihan", icon = "tagihan", type = "EXPENSE", isDefault = true, colorHex = "#F59E0B", sortOrder = 3),
+            CategoryEntity(name = "Hiburan", icon = "hiburan", type = "EXPENSE", isDefault = true, colorHex = "#F43F5E", sortOrder = 4),
+            CategoryEntity(name = "Kesehatan", icon = "kesehatan", type = "EXPENSE", isDefault = true, colorHex = "#14B8A6", sortOrder = 5),
+            CategoryEntity(name = "Gaji", icon = "gaji", type = "INCOME", isDefault = true, colorHex = "#10B981", sortOrder = 6),
+            CategoryEntity(name = "Lainnya", icon = "lainnya", type = "BOTH", isDefault = true, colorHex = "#64748B", sortOrder = 7)
+        )
+        categoryDao.insertAll(defaultCategories)
     }
 
     suspend fun saveTransaction(
         transaction: TransactionEntity,
         splits: List<SplitAllocation> = emptyList()
     ) = withContext(Dispatchers.IO) {
+        require(transaction.amount > 0L) { "Nominal transaksi harus lebih dari 0." }
         database.withTransaction {
             val savedId: Long
             if (transaction.id == 0L) {
@@ -538,7 +229,7 @@ class DompetRepository(
         note: String
     ) = withContext(Dispatchers.IO) {
         require(fromWalletId != toWalletId) { "Dompet asal dan tujuan tidak boleh sama." }
-        require(amount > 0L) { "Nominal transfer harus lebih dari Rp 0." }
+        require(amount > 0L) { "Nominal transfer harus lebih dari 0." }
 
         database.withTransaction {
             val fromWallet = walletDao.getById(fromWalletId) ?: error("Dompet asal tidak ditemukan.")
@@ -550,10 +241,8 @@ class DompetRepository(
         }
     }
 
-    /**
-     * Balance Adjustment: user enters real wallet balance, app records the difference as an Adjustment transaction.
-     */
     suspend fun adjustWalletBalance(walletId: Long, realBalance: Long) = withContext(Dispatchers.IO) {
+        require(realBalance >= 0L) { "Saldo tidak boleh bernilai negatif." }
         database.withTransaction {
             val wallet = walletDao.getById(walletId) ?: error("Dompet tidak ditemukan.")
             val diff = realBalance - wallet.balance
@@ -580,6 +269,8 @@ class DompetRepository(
     }
 
     suspend fun saveWallet(wallet: WalletEntity) = withContext(Dispatchers.IO) {
+        require(wallet.name.isNotBlank()) { "Nama dompet wajib diisi." }
+        require(wallet.balance >= 0L) { "Saldo awal tidak boleh negatif." }
         if (wallet.id == 0L) {
             walletDao.insert(wallet)
         } else {
@@ -592,6 +283,7 @@ class DompetRepository(
     }
 
     suspend fun upsertBudget(categoryId: Long, monthlyLimit: Long) = withContext(Dispatchers.IO) {
+        require(monthlyLimit > 0L) { "Batas anggaran harus lebih dari 0." }
         val existing = budgetDao.getByCategoryId(categoryId)
         if (existing != null) {
             budgetDao.upsert(existing.copy(monthlyLimit = monthlyLimit))
@@ -604,19 +296,57 @@ class DompetRepository(
         budgetDao.deleteByCategoryId(categoryId)
     }
 
-    suspend fun addCustomCategory(name: String, type: String, icon: String = "lainnya") = withContext(Dispatchers.IO) {
+    // Categories: add, edit, delete safely, reorder
+    suspend fun addCustomCategory(
+        name: String,
+        type: String,
+        icon: String = "lainnya",
+        colorHex: String = "#64748B"
+    ) = withContext(Dispatchers.IO) {
+        require(name.isNotBlank()) { "Nama kategori wajib diisi." }
+        val maxSort = categoryDao.getAllOnce().maxOfOrNull { it.sortOrder } ?: -1
         categoryDao.insert(
             CategoryEntity(
                 name = name.trim(),
                 icon = icon,
                 type = type,
-                isDefault = false
+                isDefault = false,
+                colorHex = colorHex,
+                sortOrder = maxSort + 1
             )
         )
     }
 
+    suspend fun updateCategory(category: CategoryEntity) = withContext(Dispatchers.IO) {
+        require(category.name.isNotBlank()) { "Nama kategori wajib diisi." }
+        categoryDao.update(category.copy(name = category.name.trim()))
+    }
+
+    suspend fun reorderCategories(ordered: List<CategoryEntity>) = withContext(Dispatchers.IO) {
+        val updated = ordered.mapIndexed { index, cat -> cat.copy(sortOrder = index) }
+        categoryDao.updateAll(updated)
+    }
+
+    suspend fun deleteCategorySafely(categoryId: Long) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            val all = categoryDao.getAllOnce()
+            if (all.size <= 1) return@withTransaction
+            val target = all.firstOrNull { it.id == categoryId } ?: return@withTransaction
+            val fallback = all.firstOrNull { it.id != categoryId && it.name.equals("Lainnya", ignoreCase = true) }
+                ?: all.firstOrNull { it.id != categoryId } ?: return@withTransaction
+
+            transactionDao.reassignCategory(target.id, fallback.id)
+            splitDao.reassignCategory(target.id, fallback.id)
+            budgetDao.deleteByCategoryId(target.id)
+            categoryRuleDao.deleteByCategoryId(target.id)
+            categoryDao.deleteById(target.id)
+        }
+    }
+
     // Savings Goals
     suspend fun saveSavingsGoal(goal: SavingsGoalEntity) = withContext(Dispatchers.IO) {
+        require(goal.name.isNotBlank()) { "Nama target tabungan wajib diisi." }
+        require(goal.targetAmount > 0L) { "Target tabungan harus lebih dari 0." }
         if (goal.id == 0L) savingsGoalDao.insert(goal) else savingsGoalDao.update(goal)
     }
 
@@ -634,6 +364,8 @@ class DompetRepository(
 
     // Recurring Bills
     suspend fun saveRecurringBill(bill: RecurringBillEntity) = withContext(Dispatchers.IO) {
+        require(bill.name.isNotBlank()) { "Nama tagihan wajib diisi." }
+        require(bill.amount > 0L) { "Nominal tagihan harus lebih dari 0." }
         if (bill.id == 0L) recurringBillDao.insert(bill) else recurringBillDao.update(bill)
     }
 
@@ -663,6 +395,8 @@ class DompetRepository(
 
     // Debts
     suspend fun saveDebt(debt: DebtEntity) = withContext(Dispatchers.IO) {
+        require(debt.personName.isNotBlank()) { "Nama orang wajib diisi." }
+        require(debt.amount > 0L) { "Nominal harus lebih dari 0." }
         if (debt.id == 0L) debtDao.insert(debt) else debtDao.update(debt)
     }
 
@@ -671,6 +405,7 @@ class DompetRepository(
     }
 
     suspend fun recordDebtPayment(debtId: Long, paymentAmount: Long) = withContext(Dispatchers.IO) {
+        require(paymentAmount > 0L) { "Nominal pembayaran harus lebih dari 0." }
         database.withTransaction {
             val debt = debtDao.getById(debtId) ?: return@withTransaction
             val nextPaid = (debt.paidAmount + paymentAmount).coerceIn(0L, debt.amount)
@@ -685,6 +420,7 @@ class DompetRepository(
 
     // Quick Presets & Category Rules
     suspend fun saveQuickPreset(preset: QuickPresetEntity) = withContext(Dispatchers.IO) {
+        require(preset.amount > 0L) { "Nominal preset harus lebih dari 0." }
         quickPresetDao.insert(preset)
     }
 
@@ -703,14 +439,66 @@ class DompetRepository(
         categoryRuleDao.deleteById(id)
     }
 
+    // Data Management (Settings > Data)
+    suspend fun deleteSectionData(section: DataSection, appContext: Context) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            when (section) {
+                DataSection.TRANSACTIONS -> {
+                    splitDao.deleteAll()
+                    transactionDao.deleteAll()
+                }
+                DataSection.BUDGETS -> budgetDao.deleteAll()
+                DataSection.GOALS -> savingsGoalDao.deleteAll()
+                DataSection.DEBTS -> debtDao.deleteAll()
+                DataSection.BILLS -> recurringBillDao.deleteAll()
+            }
+        }
+        if (section == DataSection.TRANSACTIONS) {
+            runCatching {
+                File(appContext.filesDir, "receipt_attachments").deleteRecursively()
+            }
+        }
+    }
+
+    suspend fun deleteAllUserData(appContext: Context) = withContext(Dispatchers.IO) {
+        database.withTransaction {
+            splitDao.deleteAll()
+            transactionDao.deleteAll()
+            budgetDao.deleteAll()
+            savingsGoalDao.deleteAll()
+            recurringBillDao.deleteAll()
+            debtDao.deleteAll()
+            quickPresetDao.deleteAll()
+            categoryRuleDao.deleteAll()
+            walletDao.deleteAll()
+            categoryDao.deleteAll()
+            insertDefaultCategories()
+        }
+        runCatching {
+            File(appContext.filesDir, "receipt_attachments").deleteRecursively()
+            File(appContext.cacheDir, "receipts").deleteRecursively()
+        }
+    }
+
     // Settings
+    suspend fun setCompletedOnboarding(completed: Boolean) = settingsDataStore.setCompletedOnboarding(completed)
     suspend fun setAiEnabled(enabled: Boolean) = settingsDataStore.setAiEnabled(enabled)
     suspend fun setGeminiApiKey(apiKey: String) = settingsDataStore.setGeminiApiKey(apiKey)
     suspend fun clearGeminiApiKey() = settingsDataStore.clearGeminiApiKey()
     suspend fun setAppLockEnabled(enabled: Boolean) = settingsDataStore.setAppLockEnabled(enabled)
     suspend fun setHideBalanceOnHome(hide: Boolean) = settingsDataStore.setHideBalanceOnHome(hide)
     suspend fun setBlockScreenshots(block: Boolean) = settingsDataStore.setBlockScreenshots(block)
+    suspend fun setThemeMode(mode: String) = settingsDataStore.setThemeMode(mode)
     suspend fun setAccentColorKey(key: String) = settingsDataStore.setAccentColorKey(key)
+    suspend fun setCustomAccentHex(hex: String) = settingsDataStore.setCustomAccentHex(hex)
+    suspend fun setDynamicColorEnabled(enabled: Boolean) = settingsDataStore.setDynamicColorEnabled(enabled)
+    suspend fun setFontSizeScale(scaleKey: String) = settingsDataStore.setFontSizeScale(scaleKey)
+    suspend fun setCornerRoundness(roundnessKey: String) = settingsDataStore.setCornerRoundness(roundnessKey)
+    suspend fun setCardDensity(densityKey: String) = settingsDataStore.setCardDensity(densityKey)
+    suspend fun setCurrencyFormatKey(formatKey: String) = settingsDataStore.setCurrencyFormatKey(formatKey)
+    suspend fun setFirstDayOfWeek(dayOfWeek: Int) = settingsDataStore.setFirstDayOfWeek(dayOfWeek)
+    suspend fun setMonthStartDay(day: Int) = settingsDataStore.setMonthStartDay(day)
+    suspend fun setHomeLayoutConfig(config: String) = settingsDataStore.setHomeLayoutConfig(config)
     suspend fun setLastBackupMillis(millis: Long) = settingsDataStore.setLastBackupMillis(millis)
     suspend fun setDailyNudge(enabled: Boolean, hour: Int, minute: Int) =
         settingsDataStore.setDailyNudge(enabled, hour, minute)
@@ -756,7 +544,7 @@ class DompetRepository(
                 }
 
                 val fallbackCategory = existingCategories["lainnya"] ?: run {
-                    val cat = CategoryEntity(name = "Lainnya", icon = "lainnya", type = "BOTH", isDefault = true)
+                    val cat = CategoryEntity(name = "Lainnya", icon = "lainnya", type = "BOTH", isDefault = true, colorHex = "#64748B", sortOrder = 7)
                     val id = categoryDao.insert(cat)
                     cat.copy(id = id).also { existingCategories["lainnya"] = it }
                 }
@@ -782,6 +570,7 @@ class DompetRepository(
 
                 if (parsed.rawTransactions.isNotEmpty()) {
                     if (parsed.wallets.isNotEmpty()) {
+                        splitDao.deleteAll()
                         transactionDao.deleteAll()
                     }
                     val entities = parsed.rawTransactions.map { raw ->

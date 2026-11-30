@@ -51,6 +51,7 @@ import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransactionType
 import com.example.data.local.entity.WalletEntity
+import com.example.ui.theme.LocalDompetAppearance
 import com.example.ui.theme.LocalDompetColors
 import com.example.util.CategoryIconMapper
 import com.example.util.CurrencyFormatter
@@ -97,9 +98,10 @@ fun EmptyStateView(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null
 ) {
+    val appearance = LocalDompetAppearance.current
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(appearance.largeRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {
@@ -161,10 +163,15 @@ fun TransactionRowCard(
     onLongClick: (() -> Unit)? = null
 ) {
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     val isIncome = transaction.type == TransactionType.INCOME
     val amountColor = if (isIncome) semanticColors.income else semanticColors.expense
     val categoryName = if (isSplit) "Bagi Kategori" else (category?.name ?: "Lainnya")
-    val categoryColor = CategoryIconMapper.colorForCategory(category?.name ?: "Lainnya")
+    val categoryColor = if (category != null) {
+        CategoryIconMapper.colorForCategory(category)
+    } else {
+        CategoryIconMapper.colorForCategory("Lainnya")
+    }
     val icon = if (isSplit) Icons.Rounded.CallSplit else CategoryIconMapper.iconForKey(category?.icon ?: "lainnya")
     val formattedAmount = if (isIncome) {
         CurrencyFormatter.formatRupiah(transaction.amount, showPlusSign = true)
@@ -176,7 +183,7 @@ fun TransactionRowCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(appearance.cardRadius))
             .then(
                 if (onLongClick != null) {
                     Modifier.combinedClickable(
@@ -187,7 +194,7 @@ fun TransactionRowCard(
                     Modifier.pressScaleClickable(onClick = onClick)
                 }
             ),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(appearance.cardRadius),
         color = if (isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         } else {
@@ -199,13 +206,13 @@ fun TransactionRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = appearance.cardPadding, vertical = (appearance.cardPadding.value - 2).coerceAtLeast(8f).dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(appearance.smallRadius))
                     .background(categoryColor.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {

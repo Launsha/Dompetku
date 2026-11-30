@@ -60,12 +60,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.ButtonDefaults
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransactionType
 import com.example.ui.DompetUiState
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.TransactionRowCard
 import com.example.ui.components.pressScaleClickable
+import com.example.ui.theme.LocalDompetAppearance
 import com.example.ui.theme.LocalDompetColors
 import com.example.util.CurrencyFormatter
 import java.util.Calendar
@@ -76,6 +78,7 @@ fun HistoryScreen(
     uiState: DompetUiState,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
+    onOpenAddTransaction: () -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
     onDeleteWithUndo: (Long) -> Unit,
     onBatchDelete: (Set<Long>) -> Unit,
@@ -83,6 +86,7 @@ fun HistoryScreen(
     modifier: Modifier = Modifier
 ) {
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     var searchQuery by remember { mutableStateOf("") }
     var filterType by remember { mutableStateOf<TransactionType?>(null) }
     var filterCategoryId by remember { mutableStateOf<Long?>(null) }
@@ -96,12 +100,13 @@ fun HistoryScreen(
     var isMultiSelectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showBatchMoveDialog by remember { mutableStateOf(false) }
+    var showBatchDeleteConfirm by remember { mutableStateOf(false) }
 
     val categoryMap = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val walletMap = remember(uiState.wallets) { uiState.wallets.associateBy { it.id } }
 
-    val (monthStart, monthEnd) = remember(uiState.selectedYear, uiState.selectedMonth) {
-        CurrencyFormatter.monthRangeMillis(uiState.selectedYear, uiState.selectedMonth)
+    val (monthStart, monthEnd) = remember(uiState.selectedYear, uiState.selectedMonth, uiState.aiSettings.monthStartDay) {
+        CurrencyFormatter.monthRangeMillis(uiState.selectedYear, uiState.selectedMonth, uiState.aiSettings.monthStartDay)
     }
 
     val monthTransactions = remember(
@@ -189,6 +194,7 @@ fun HistoryScreen(
                 MonthSelectorPill(
                     year = uiState.selectedYear,
                     monthZeroBased = uiState.selectedMonth,
+                    monthStartDay = uiState.aiSettings.monthStartDay,
                     onPrev = onPreviousMonth,
                     onNext = onNextMonth
                 )
@@ -200,7 +206,7 @@ fun HistoryScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 6.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(appearance.smallRadius),
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
                     Row(
@@ -215,11 +221,7 @@ fun HistoryScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Pindah / Ubah")
                         }
-                        TextButton(onClick = {
-                            onBatchDelete(selectedIds)
-                            selectedIds = emptySet()
-                            isMultiSelectMode = false
-                        }) {
+                        TextButton(onClick = { showBatchDeleteConfirm = true }) {
                             Icon(
                                 Icons.Rounded.DeleteOutline,
                                 contentDescription = null,
@@ -308,6 +310,7 @@ fun HistoryScreen(
                 MonthCalendarGrid(
                     year = uiState.selectedYear,
                     monthZeroBased = uiState.selectedMonth,
+                    firstDayOfWeek = uiState.aiSettings.firstDayOfWeek,
                     transactions = monthTransactions,
                     selectedDay = selectedCalendarDay,
                     onSelectDay = { day ->
@@ -318,6 +321,12 @@ fun HistoryScreen(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
+
+            val hasActiveFilters = searchQuery.isNotBlank() ||
+                filterType != null ||
+                filterCategoryId != null ||
+                filterTag != null ||
+                selectedCalendarDay != null
 
             if (displayedTransactions.isEmpty()) {
                 Box(
@@ -330,8 +339,22 @@ fun HistoryScreen(
                         title = "Tidak Ada Transaksi",
                         subtitle = if (selectedCalendarDay != null) {
                             "Tidak ada transaksi pada tanggal $selectedCalendarDay."
+                        } else if (hasActiveFilters) {
+                            "Belum ada catatan yang cocok dengan filter pencarian ini."
                         } else {
-                            "Belum ada catatan pada filter bulan atau kata kunci ini."
+                            "Belum ada transaksi tercatat pada periode ini."
+                        },
+                        actionLabel = if (hasActiveFilters) "Reset Filter" else "Tambah transaksi pertama",
+                        onAction = {
+                            if (hasActiveFilters) {
+                                searchQuery = ""
+                                filterType = null
+                                filterCategoryId = null
+                                filterTag = null
+                                selectedCalendarDay = null
+                            } else {
+                                onOpenAddTransaction()
+                            }
                         }
                     )
                 }
@@ -339,7 +362,7 @@ fun HistoryScreen(
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(appearance.sectionSpacing - 2.dp)
                 ) {
                     items(
                         items = displayedTransactions,
@@ -476,31 +499,71 @@ fun HistoryScreen(
             }
         )
     }
+    if (showBatchDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showBatchDeleteConfirm = false },
+            title = { Text("Hapus ${selectedIds.size} Transaksi?") },
+            text = { Text("Transaksi yang dipilih akan dihapus dan saldo dompet dikembalikan.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onBatchDelete(selectedIds)
+                        selectedIds = emptySet()
+                        isMultiSelectMode = false
+                        showBatchDeleteConfirm = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatchDeleteConfirm = false }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @Composable
 private fun MonthCalendarGrid(
     year: Int,
     monthZeroBased: Int,
+    firstDayOfWeek: Int,
     transactions: List<TransactionEntity>,
     selectedDay: Int?,
     onSelectDay: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     val daysWithTx = remember(transactions) {
         transactions.groupBy { tx ->
             Calendar.getInstance().apply { timeInMillis = tx.dateMillis }.get(Calendar.DAY_OF_MONTH)
         }
     }
 
-    val (firstDayOffset, maxDays) = remember(year, monthZeroBased) {
+    val dayHeaders = remember(firstDayOfWeek) {
+        val base = listOf(
+            Calendar.SUNDAY to "Min",
+            Calendar.MONDAY to "Sen",
+            Calendar.TUESDAY to "Sel",
+            Calendar.WEDNESDAY to "Rab",
+            Calendar.THURSDAY to "Kam",
+            Calendar.FRIDAY to "Jum",
+            Calendar.SATURDAY to "Sab"
+        )
+        val startIdx = base.indexOfFirst { it.first == firstDayOfWeek }.coerceAtLeast(0)
+        (0 until 7).map { offset -> base[(startIdx + offset) % 7].second }
+    }
+
+    val (firstDayOffset, maxDays) = remember(year, monthZeroBased, firstDayOfWeek) {
         val cal = Calendar.getInstance().apply {
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, monthZeroBased)
             set(Calendar.DAY_OF_MONTH, 1)
         }
-        val offset = cal.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY // 0..6
+        val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK) // 1=Sun .. 7=Sat
+        val offset = ((dayOfWeek - firstDayOfWeek) + 7) % 7
         val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
         offset to daysInMonth
     }
@@ -510,13 +573,13 @@ private fun MonthCalendarGrid(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(modifier = Modifier.fillMaxWidth()) {
-                listOf("Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab").forEach { d ->
+                dayHeaders.forEach { d ->
                     Text(
                         text = d,
                         style = MaterialTheme.typography.labelSmall,
@@ -546,13 +609,13 @@ private fun MonthCalendarGrid(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(40.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(appearance.smallRadius))
                                     .background(
                                         if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
                                     )
                                     .then(
                                         if (isSelected) {
-                                            Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
+                                            Modifier.border(1.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(appearance.smallRadius))
                                         } else Modifier
                                     )
                                     .pressScaleClickable { onSelectDay(dayNum) },
@@ -606,11 +669,13 @@ fun MonthSelectorPill(
     monthZeroBased: Int,
     onPrev: () -> Unit,
     onNext: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    monthStartDay: Int = 1
 ) {
+    val appearance = LocalDompetAppearance.current
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(appearance.smallRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {
@@ -622,7 +687,7 @@ fun MonthSelectorPill(
                 )
             }
             Text(
-                text = CurrencyFormatter.formatMonthYear(year, monthZeroBased),
+                text = CurrencyFormatter.formatPeriodRangeLabel(year, monthZeroBased, monthStartDay),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurface
             )

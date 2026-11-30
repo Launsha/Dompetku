@@ -30,6 +30,10 @@ import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteForever
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -38,9 +42,11 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.ScreenshotMonitor
 import androidx.compose.material.icons.rounded.Security
-import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,17 +65,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.data.datastore.CornerRoundnessOption
+import com.example.data.datastore.FontSizeOption
+import com.example.data.datastore.ThemeModeOption
 import com.example.ui.DompetUiState
 import com.example.ui.components.pressScaleClickable
-import com.example.ui.theme.AccentPresets
+import com.example.ui.theme.LocalDompetAppearance
 import com.example.ui.theme.LocalDompetColors
+import com.example.ui.theme.accentPresetForSettings
 import com.example.util.CurrencyFormatter
 import com.example.worker.DompetNotificationHelper
 
@@ -82,20 +91,23 @@ fun SettingsScreen(
     onToggleAppLock: (Boolean) -> Unit,
     onToggleHideBalance: (Boolean) -> Unit,
     onToggleBlockScreenshots: (Boolean) -> Unit,
-    onSelectAccentColor: (String) -> Unit,
     onSetDailyNudge: (Boolean, Int, Int) -> Unit,
     onBackupNowToDownloads: () -> Unit,
     onExportCsv: () -> Unit,
     onImportCsv: () -> Unit,
+    onOpenAppearance: () -> Unit,
     onOpenWallets: () -> Unit,
-    onOpenAddCategory: () -> Unit,
+    onOpenCategoryManager: () -> Unit,
     onOpenCategoryRules: () -> Unit,
     onOpenRecurringBills: () -> Unit,
     onOpenTanyaAi: () -> Unit,
+    onOpenDeleteSectionData: () -> Unit,
+    onOpenDeleteAllData: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     var apiKeyInput by remember { mutableStateOf(uiState.aiSettings.apiKey) }
     var showApiKey by remember { mutableStateOf(false) }
 
@@ -121,14 +133,27 @@ fun SettingsScreen(
     }
 
     val aiStatusText = when {
+        uiState.aiSettings.apiKey.isBlank() -> "Atur API key di Pengaturan"
         !uiState.aiSettings.aiEnabled -> "AI Nonaktif (Mode 100% Offline)"
-        uiState.aiSettings.apiKey.isBlank() -> "API Key Belum Diisi"
         else -> "AI Siap Digunakan"
     }
     val aiStatusColor = when {
-        !uiState.aiSettings.aiEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
         uiState.aiSettings.apiKey.isBlank() -> semanticColors.warning
+        !uiState.aiSettings.aiEnabled -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> semanticColors.income
+    }
+
+    val themeLabel = remember(uiState.aiSettings.themeMode) {
+        ThemeModeOption.entries.firstOrNull { it.name == uiState.aiSettings.themeMode }?.label ?: "Ikuti sistem"
+    }
+    val fontLabel = remember(uiState.aiSettings.fontSizeScale) {
+        FontSizeOption.entries.firstOrNull { it.name == uiState.aiSettings.fontSizeScale }?.label ?: "Normal"
+    }
+    val roundLabel = remember(uiState.aiSettings.cornerRoundness) {
+        CornerRoundnessOption.entries.firstOrNull { it.name == uiState.aiSettings.cornerRoundness }?.label ?: "Sedang"
+    }
+    val currentAccent = remember(uiState.aiSettings.accentColorKey, uiState.aiSettings.customAccentHex) {
+        accentPresetForSettings(uiState.aiSettings.accentColorKey, uiState.aiSettings.customAccentHex)
     }
 
     Box(
@@ -140,7 +165,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(appearance.sectionSpacing)
         ) {
             item {
                 Text(
@@ -150,16 +175,71 @@ fun SettingsScreen(
                 )
             }
 
+            // Tampilan & Deep Customization Card
+            item {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(appearance.cardRadius))
+                        .pressScaleClickable(onClick = onOpenAppearance)
+                        .testTag("settings_open_appearance_card"),
+                    shape = RoundedCornerShape(appearance.cardRadius),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(appearance.cardPadding),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(currentAccent.primary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Palette,
+                                contentDescription = "Tampilan",
+                                tint = currentAccent.primary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Tampilan & Personalisasi", style = MaterialTheme.typography.titleMedium)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "$themeLabel • ${currentAccent.label} • Teks $fontLabel • Sudut $roundLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Format ${CurrencyFormatter.activeFormat.label} • Awal bulan tgl ${uiState.aiSettings.monthStartDay} • Tata letak Beranda",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = "Buka pengaturan tampilan",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             // Security & Privacy Card
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(appearance.cardRadius),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 1.dp
                 ) {
                     Column(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier.padding(appearance.cardPadding),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text("Keamanan & Privasi", style = MaterialTheme.typography.titleMedium)
@@ -239,55 +319,6 @@ fun SettingsScreen(
                                 onCheckedChange = onToggleBlockScreenshots,
                                 modifier = Modifier.testTag("settings_block_screenshots_toggle")
                             )
-                        }
-                    }
-                }
-            }
-
-            // Accent Color Picker Card
-            item {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text("Warna Aksen Aplikasi", style = MaterialTheme.typography.titleMedium)
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            AccentPresets.forEach { preset ->
-                                val selected = uiState.aiSettings.accentColorKey == preset.key
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clip(CircleShape)
-                                            .background(preset.primary)
-                                            .then(
-                                                if (selected) {
-                                                    Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                                } else Modifier
-                                            )
-                                            .pressScaleClickable { onSelectAccentColor(preset.key) }
-                                            .testTag("accent_${preset.key}"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (selected) {
-                                            Icon(Icons.Rounded.Check, contentDescription = preset.label, tint = Color.White)
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.height(4.dp))
-                                    Text(preset.label, style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
                         }
                     }
                 }
@@ -488,7 +519,7 @@ fun SettingsScreen(
                 }
             }
 
-            // Backup & Restore CSV Card (with MediaStore Auto-Backup + Last Backup Date)
+            // Data: Backup, Restore & Delete Card
             item {
                 val lastBackupLabel = if (uiState.aiSettings.lastBackupMillis > 0L) {
                     "Cadangan terakhir: ${CurrencyFormatter.formatFullDate(uiState.aiSettings.lastBackupMillis)}"
@@ -498,12 +529,12 @@ fun SettingsScreen(
 
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(appearance.cardRadius),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 1.dp
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Cadangkan & Pulihkan Data (CSV)", style = MaterialTheme.typography.titleMedium)
+                    Column(modifier = Modifier.padding(appearance.cardPadding)) {
+                        Text("Data: Cadangkan, Pulihkan & Hapus", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = "Cadangan otomatis mingguan menyimpan hingga 5 file terakhir di Download/DompetKu-Backup tanpa izin penyimpanan. $lastBackupLabel.",
@@ -517,7 +548,7 @@ fun SettingsScreen(
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("auto_backup_now_btn"),
-                            shape = RoundedCornerShape(14.dp)
+                            shape = RoundedCornerShape(appearance.smallRadius)
                         ) {
                             Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
@@ -534,7 +565,7 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("export_csv_btn"),
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(appearance.smallRadius)
                             ) {
                                 Text("Ekspor Pilih Folder")
                             }
@@ -544,11 +575,44 @@ fun SettingsScreen(
                                     .weight(1f)
                                     .height(48.dp)
                                     .testTag("import_csv_btn"),
-                                shape = RoundedCornerShape(14.dp)
+                                shape = RoundedCornerShape(appearance.smallRadius)
                             ) {
                                 Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Impor CSV")
+                            }
+                        }
+
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenDeleteSectionData,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("delete_section_data_btn"),
+                                shape = RoundedCornerShape(appearance.smallRadius)
+                            ) {
+                                Icon(Icons.Rounded.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Hapus per bagian")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenDeleteAllData,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = semanticColors.expense),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("delete_all_data_btn"),
+                                shape = RoundedCornerShape(appearance.smallRadius)
+                            ) {
+                                Icon(Icons.Rounded.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Hapus semua data")
                             }
                         }
                     }
@@ -559,11 +623,11 @@ fun SettingsScreen(
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(appearance.cardRadius),
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 1.dp
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(modifier = Modifier.padding(appearance.cardPadding)) {
                         Text("Dompet & Kategori", style = MaterialTheme.typography.titleMedium)
                         Spacer(modifier = Modifier.height(8.dp))
                         Row(
@@ -584,11 +648,16 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Rounded.AddCircleOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Rounded.Category, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Text("${uiState.categories.size} Kategori tersedia", style = MaterialTheme.typography.bodyMedium)
                             }
-                            TextButton(onClick = onOpenAddCategory) { Text("Tambah Kategori") }
+                            TextButton(
+                                onClick = onOpenCategoryManager,
+                                modifier = Modifier.testTag("open_category_manager_btn")
+                            ) {
+                                Text("Kelola Kategori")
+                            }
                         }
                     }
                 }

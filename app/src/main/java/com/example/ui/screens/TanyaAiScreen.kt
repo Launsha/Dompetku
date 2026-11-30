@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.TanyaAiMessage
 import com.example.ui.components.EmptyStateView
+import com.example.ui.theme.LocalDompetAppearance
 import com.example.ui.theme.LocalDompetColors
 
 private val exampleQuestions = listOf(
@@ -58,13 +59,16 @@ fun TanyaAiScreen(
     messages: List<TanyaAiMessage>,
     isLoading: Boolean,
     aiEnabled: Boolean,
+    hasApiKey: Boolean,
     onAskQuestion: (String) -> Unit,
+    onOpenSettings: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     BackHandler(onBack = onBack)
 
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     var inputText by remember { mutableStateOf("") }
 
     Box(
@@ -139,14 +143,21 @@ fun TanyaAiScreen(
             ) {
                 if (messages.isEmpty()) {
                     item {
+                        val ready = aiEnabled && hasApiKey
                         EmptyStateView(
                             icon = Icons.Rounded.AutoAwesome,
-                            title = if (aiEnabled) "Tanyakan Keuanganmu" else "AI Sedang Nonaktif",
-                            subtitle = if (aiEnabled) {
-                                "Pilih salah satu pertanyaan cepat di atas atau ketik pertanyaanmu. Catatan pribadi tidak pernah dikirim."
-                            } else {
-                                "Aktifkan Asisten AI dan masukkan API Key di Pengaturan untuk mulai bertanya."
-                            }
+                            title = when {
+                                !hasApiKey -> "Atur API key di Pengaturan"
+                                !aiEnabled -> "AI Sedang Nonaktif"
+                                else -> "Tanyakan Keuanganmu"
+                            },
+                            subtitle = when {
+                                !hasApiKey -> "Masukkan Gemini API key pribadi di menu Pengaturan untuk menggunakan Tanya AI."
+                                !aiEnabled -> "Aktifkan Asisten AI di Pengaturan untuk mulai bertanya."
+                                else -> "Pilih salah satu pertanyaan cepat di atas atau ketik pertanyaanmu. Catatan pribadi tidak pernah dikirim."
+                            },
+                            actionLabel = if (!ready) "Buka Pengaturan" else null,
+                            onAction = if (!ready) onOpenSettings else null
                         )
                     }
                 } else {
@@ -156,7 +167,7 @@ fun TanyaAiScreen(
                             horizontalArrangement = if (msg.isUser) Arrangement.End else Arrangement.Start
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(18.dp),
+                                shape = RoundedCornerShape(appearance.cardRadius),
                                 color = when {
                                     msg.isError -> semanticColors.expenseContainer
                                     msg.isUser -> MaterialTheme.colorScheme.primary

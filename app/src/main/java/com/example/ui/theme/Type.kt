@@ -98,3 +98,25 @@ val DompetTypography = Typography(
         lineHeight = 14.sp
     )
 )
+
+fun scaledDompetTypography(scale: Float): Typography {
+    if (scale == 1f) return DompetTypography
+    fun TextStyle.scaled() = copy(
+        fontSize = fontSize * scale,
+        lineHeight = lineHeight * scale
+    )
+    return Typography(
+        displaySmall = DompetTypography.displaySmall.scaled(),
+        headlineMedium = DompetTypography.headlineMedium.scaled(),
+        headlineSmall = DompetTypography.headlineSmall.scaled(),
+        titleLarge = DompetTypography.titleLarge.scaled(),
+        titleMedium = DompetTypography.titleMedium.scaled(),
+        titleSmall = DompetTypography.titleSmall.scaled(),
+        bodyLarge = DompetTypography.bodyLarge.scaled(),
+        bodyMedium = DompetTypography.bodyMedium.scaled(),
+        bodySmall = DompetTypography.bodySmall.scaled(),
+        labelLarge = DompetTypography.labelLarge.scaled(),
+        labelMedium = DompetTypography.labelMedium.scaled(),
+        labelSmall = DompetTypography.labelSmall.scaled()
+    )
+}

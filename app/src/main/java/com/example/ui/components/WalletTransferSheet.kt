@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -95,8 +96,10 @@ fun WalletTransferSheet(
     var newWalletBalanceText by remember { mutableStateOf("") }
     var newWalletIcon by remember { mutableStateOf("bank") }
 
-    // Balance adjustment dialog
+    // Balance adjustment & wallet delete confirmation
     var adjustingWallet by remember { mutableStateOf<WalletEntity?>(null) }
+    var deletingWallet by remember { mutableStateOf<WalletEntity?>(null) }
+    val currencySymbol = CurrencyFormatter.activeFormat.symbol
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -216,8 +219,8 @@ fun WalletTransferSheet(
                             transferAmountText = raw.filter { it.isDigit() }
                             transferError = null
                         },
-                        label = { Text("Nominal Transfer (Rp)") },
-                        placeholder = { Text("100000") },
+                        label = { Text("Nominal Transfer ($currencySymbol)") },
+                        placeholder = { Text("0") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier
@@ -244,7 +247,7 @@ fun WalletTransferSheet(
                         value = transferNote,
                         onValueChange = { transferNote = it },
                         label = { Text("Catatan (opsional)") },
-                        placeholder = { Text("Isi saldo E-Wallet") },
+                        placeholder = { Text("Catatan transfer") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
@@ -325,7 +328,7 @@ fun WalletTransferSheet(
                                     Text("Sesuaikan", style = MaterialTheme.typography.labelMedium)
                                 }
                                 if (wallets.size > 1) {
-                                    IconButton(onClick = { onDeleteWallet(wallet.id) }) {
+                                    IconButton(onClick = { deletingWallet = wallet }) {
                                         Icon(
                                             imageVector = Icons.Rounded.DeleteOutline,
                                             contentDescription = "Hapus dompet ${wallet.name}",
@@ -366,7 +369,7 @@ fun WalletTransferSheet(
                     value = newWalletName,
                     onValueChange = { newWalletName = it },
                     label = { Text("Nama Dompet") },
-                    placeholder = { Text("Contoh: Bank Mandiri / OVO") },
+                    placeholder = { Text("Masukkan nama dompet") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)
@@ -377,7 +380,7 @@ fun WalletTransferSheet(
                 OutlinedTextField(
                     value = newWalletBalanceText,
                     onValueChange = { newWalletBalanceText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Saldo Awal (Rp)") },
+                    label = { Text("Saldo Awal ($currencySymbol)") },
                     placeholder = { Text("0") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
@@ -434,7 +437,7 @@ fun WalletTransferSheet(
                     OutlinedTextField(
                         value = realBalanceText,
                         onValueChange = { realBalanceText = it.filter { c -> c.isDigit() } },
-                        label = { Text("Saldo Sebenarnya (Rp)") },
+                        label = { Text("Saldo Sebenarnya ($currencySymbol)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -467,6 +470,29 @@ fun WalletTransferSheet(
                 TextButton(onClick = { adjustingWallet = null }) {
                     Text("Batal")
                 }
+            }
+        )
+    }
+
+    val pendingDeleteWallet = deletingWallet
+    if (pendingDeleteWallet != null) {
+        AlertDialog(
+            onDismissRequest = { deletingWallet = null },
+            title = { Text("Hapus Dompet ${pendingDeleteWallet.name}?") },
+            text = { Text("Dompet akan dihapus jika tidak memiliki transaksi terkait. Pastikan saldo telah dipindahkan.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteWallet(pendingDeleteWallet.id)
+                        deletingWallet = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingWallet = null }) { Text("Batal") }
             }
         )
     }

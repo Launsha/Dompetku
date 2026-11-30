@@ -31,10 +31,12 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.example.MainActivity
+import com.example.data.datastore.SettingsDataStore
 import com.example.data.local.DompetDatabase
 import com.example.data.local.entity.TransactionType
 import com.example.util.CurrencyFormatter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 
@@ -42,6 +44,8 @@ class DompetGlanceWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val (totalBalance, todayExpense) = withContext(Dispatchers.IO) {
+            val settings = SettingsDataStore(context).settingsFlow.first()
+            CurrencyFormatter.setActiveFormatKey(settings.currencyFormatKey)
             val db = DompetDatabase.getInstance(context)
             val wallets = db.walletDao().getAllOnce()
             val balance = wallets.sumOf { it.balance }

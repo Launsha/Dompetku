@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Tag
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -130,6 +131,7 @@ fun TransactionSheet(
     quickPresets: List<QuickPresetEntity>,
     allTags: List<String>,
     aiEnabled: Boolean,
+    hasApiKey: Boolean,
     smartEntryState: SmartEntryUiState,
     receiptScanState: ReceiptScanUiState,
     categorySuggestionState: CategorySuggestionState,
@@ -153,6 +155,7 @@ fun TransactionSheet(
         splits: List<SplitAllocation>
     ) -> Unit,
     onDelete: ((Long) -> Unit)?,
+    onOpenSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -221,6 +224,7 @@ fun TransactionSheet(
     var smartInputText by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
     var cameraPermissionError by remember { mutableStateOf<String?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     // Temporary camera file for Scan Struk (deleted immediately after reading into memory)
     var pendingTempReceiptFile by remember { mutableStateOf<File?>(null) }
@@ -376,6 +380,14 @@ fun TransactionSheet(
 
                     OutlinedButton(
                         onClick = {
+                            if (!hasApiKey) {
+                                cameraPermissionError = "Atur API key di Pengaturan"
+                                return@OutlinedButton
+                            }
+                            if (!aiEnabled) {
+                                cameraPermissionError = "AI sedang nonaktif. Aktifkan di Pengaturan."
+                                return@OutlinedButton
+                            }
                             val hasCam = ContextCompat.checkSelfPermission(
                                 context,
                                 Manifest.permission.CAMERA
@@ -403,12 +415,28 @@ fun TransactionSheet(
                 }
 
                 AnimatedVisibility(visible = cameraPermissionError != null) {
-                    Text(
-                        text = cameraPermissionError.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = semanticColors.expense,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = cameraPermissionError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semanticColors.expense,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (!hasApiKey || !aiEnabled) {
+                            TextButton(onClick = {
+                                onDismiss()
+                                onOpenSettings()
+                            }) {
+                                Text("Buka Pengaturan")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -531,15 +559,26 @@ fun TransactionSheet(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = if (aiEnabled) {
-                                "Ketik kalimat bebas, misal: \"makan siang 25rb di warteg kemarin\"."
-                            } else {
-                                "AI sedang nonaktif. Aktifkan di Pengaturan untuk memakai Input Cerdas."
+                            text = when {
+                                !hasApiKey -> "Atur API key di Pengaturan"
+                                !aiEnabled -> "AI sedang nonaktif. Aktifkan di Pengaturan untuk memakai Input Cerdas."
+                                else -> "Ketik deskripsi transaksi dalam kalimat bebas."
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (!hasApiKey) semanticColors.warning else MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        if (!hasApiKey || !aiEnabled) {
+                            TextButton(
+                                onClick = {
+                                    onDismiss()
+                                    onOpenSettings()
+                                },
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                            ) {
+                                Text("Buka Pengaturan")
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -547,7 +586,7 @@ fun TransactionSheet(
                             OutlinedTextField(
                                 value = smartInputText,
                                 onValueChange = { smartInputText = it },
-                                placeholder = { Text("makan siang 25rb di warteg kemarin") },
+                                placeholder = { Text("Masukkan kalimat transaksi") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .weight(1f)
@@ -557,7 +596,7 @@ fun TransactionSheet(
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
                                 onClick = { onSmartParse(smartInputText) },
-                                enabled = smartEntryState !is SmartEntryUiState.Loading,
+                                enabled = smartEntryState !is SmartEntryUiState.Loading && smartInputText.isNotBlank(),
                                 modifier = Modifier
                                     .height(52.dp)
                                     .testTag("smart_entry_submit"),
@@ -814,7 +853,7 @@ fun TransactionSheet(
                 ) {
                     items(filteredCategories, key = { it.id }) { category ->
                         val isSelected = category.id == selectedCategoryId
-                        val catColor = CategoryIconMapper.colorForCategory(category.name)
+                        val catColor = CategoryIconMapper.colorForCategory(category)
                         FilterChip(
                             selected = isSelected,
                             onClick = {
@@ -887,7 +926,7 @@ fun TransactionSheet(
                                         onValueChange = { raw ->
                                             splitRows[idx] = row.copy(amountText = raw.filter { it.isDigit() })
                                         },
-                                        label = { Text("Bagian ${idx + 1} (Rp)") },
+                                        label = { Text("Bagian ${idx + 1} (${CurrencyFormatter.activeFormat.symbol})") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                         singleLine = true,
                                         modifier = Modifier.weight(1f),
@@ -966,24 +1005,33 @@ fun TransactionSheet(
                 }
             }
 
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(end = 8.dp)
-            ) {
-                items(wallets, key = { it.id }) { wallet ->
-                    FilterChip(
-                        selected = wallet.id == selectedWalletId,
-                        onClick = { selectedWalletId = wallet.id },
-                        label = { Text("${wallet.name} (${CurrencyFormatter.formatCompactRupiah(wallet.balance)})") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = CategoryIconMapper.iconForKey(wallet.icon),
-                                contentDescription = wallet.name,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        modifier = Modifier.testTag("wallet_chip_${wallet.name}")
-                    )
+            if (wallets.isEmpty()) {
+                Text(
+                    text = "Belum ada dompet. Buat dompet terlebih dahulu agar dapat menyimpan transaksi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = semanticColors.expense,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
+            } else {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 8.dp)
+                ) {
+                    items(wallets, key = { it.id }) { wallet ->
+                        FilterChip(
+                            selected = wallet.id == selectedWalletId,
+                            onClick = { selectedWalletId = wallet.id },
+                            label = { Text("${wallet.name} (${CurrencyFormatter.formatCompactRupiah(wallet.balance)})") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = CategoryIconMapper.iconForKey(wallet.icon),
+                                    contentDescription = wallet.name,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("wallet_chip_${wallet.name}")
+                        )
+                    }
                 }
             }
 
@@ -997,7 +1045,7 @@ fun TransactionSheet(
                     onNoteChangedForSuggestion(it, selectedType)
                 },
                 label = { Text("Catatan (opsional)") },
-                placeholder = { Text("Misal: Gojek ke kantor atau Kopi pagi") },
+                placeholder = { Text("Tambahkan catatan (opsional)") },
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1016,7 +1064,7 @@ fun TransactionSheet(
                     value = tagInput,
                     onValueChange = { tagInput = it },
                     label = { Text("Tag (opsional)") },
-                    placeholder = { Text("kopi, kerja") },
+                    placeholder = { Text("Tambahkan tag") },
                     leadingIcon = { Icon(Icons.Rounded.Tag, contentDescription = null, modifier = Modifier.size(18.dp)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
@@ -1188,10 +1236,7 @@ fun TransactionSheet(
             ) {
                 if (editingTransaction != null && onDelete != null) {
                     OutlinedButton(
-                        onClick = {
-                            onDelete(editingTransaction.id)
-                            onDismiss()
-                        },
+                        onClick = { showDeleteConfirm = true },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = semanticColors.expense),
                         modifier = Modifier
                             .height(52.dp)
@@ -1265,6 +1310,29 @@ fun TransactionSheet(
             DatePicker(state = datePickerState)
         }
     }
+
+    if (showDeleteConfirm && editingTransaction != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Hapus Transaksi?") },
+            text = { Text("Transaksi ini akan dihapus dan saldo dompet akan disesuaikan kembali.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDelete(editingTransaction.id)
+                        showDeleteConfirm = false
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1303,12 +1371,6 @@ private fun NumericKeypadCalculator(
     onToken: (String) -> Unit,
     onBackspace: () -> Unit
 ) {
-    val rows = listOf(
-        listOf("1", "2", "3", "+"),
-        listOf("4", "5", "6", "-"),
-        listOf("7", "8", "9", "="),
-        listOf("000", "0", "BACK", "BACK") // 3 columns + backspace wide or 4 cols clean: let's do 4 cols!
-    )
     val cleanRows = listOf(
         listOf("1", "2", "3", "+"),
         listOf("4", "5", "6", "-"),

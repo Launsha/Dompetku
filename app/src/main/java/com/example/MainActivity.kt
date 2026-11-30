@@ -79,16 +79,20 @@ import androidx.navigation.compose.rememberNavController
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransactionType
 import com.example.ui.MainViewModel
-import com.example.ui.components.AddCategoryDialog
+import com.example.ui.components.AppearanceCustomizationSheet
+import com.example.ui.components.CategoryManagerSheet
 import com.example.ui.components.CategoryRulesSheet
 import com.example.ui.components.CsvImportPreviewDialog
 import com.example.ui.components.DebtsSheet
+import com.example.ui.components.DeleteAllDataDialog
+import com.example.ui.components.DeleteSectionDataDialog
 import com.example.ui.components.RecurringBillsSheet
 import com.example.ui.components.SavingsGoalsSheet
 import com.example.ui.components.TransactionSheet
 import com.example.ui.components.WalletTransferSheet
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.TanyaAiScreen
@@ -141,7 +145,7 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            DompetKuTheme(accentKey = uiState.aiSettings.accentColorKey) {
+            DompetKuTheme(settings = uiState.aiSettings) {
                 DompetKuApp(
                     viewModel = viewModel,
                     activity = this,
@@ -194,7 +198,10 @@ fun DompetKuApp(
     var showWalletSheet by remember { mutableStateOf(false) }
     var walletSheetInitialTab by remember { mutableIntStateOf(0) }
     var statsInitialTab by remember { mutableIntStateOf(0) }
-    var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
+    var showCategoryManagerSheet by remember { mutableStateOf(false) }
+    var showDeleteSectionDialog by remember { mutableStateOf(false) }
+    var showDeleteAllDialog by remember { mutableStateOf(false) }
     var showSavingsGoalsSheet by remember { mutableStateOf(false) }
     var showRecurringBillsSheet by remember { mutableStateOf(false) }
     var showDebtsSheet by remember { mutableStateOf(false) }
@@ -352,9 +359,21 @@ fun DompetKuApp(
     }
 
     val needsLockOverlay = !uiState.isLoading && uiState.aiSettings.appLockEnabled && canAuthenticateOnDevice && !isAppUnlocked
+    val needsOnboarding = !uiState.isLoading && !uiState.aiSettings.hasCompletedOnboarding
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (!needsLockOverlay) {
+        if (needsLockOverlay) {
+            AppLockScreen(
+                onUnlockClick = { launchBiometricPrompt() }
+            )
+        } else if (needsOnboarding) {
+            OnboardingScreen(
+                settings = uiState.aiSettings,
+                onSelectThemeMode = viewModel::setThemeMode,
+                onSelectAccentColor = viewModel::setAccentColorKey,
+                onFinishOnboarding = viewModel::completeOnboarding
+            )
+        } else {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                 val useNavRail = maxWidth >= 600.dp
                 val isTanyaAiRoute = currentRoute == ROUTE_TANYA_AI
@@ -471,6 +490,7 @@ fun DompetKuApp(
                                     uiState = uiState,
                                     onPreviousMonth = viewModel::previousMonth,
                                     onNextMonth = viewModel::nextMonth,
+                                    onOpenAddTransaction = { openNewTransaction(null) },
                                     onEditTransaction = { tx ->
                                         editingTransaction = tx
                                         quickSheetType = null
@@ -494,6 +514,8 @@ fun DompetKuApp(
                                     onNextMonth = viewModel::nextMonth,
                                     onAnalyzeMonth = viewModel::analyzeSelectedMonth,
                                     onOpenTanyaAi = { navController.navigate(ROUTE_TANYA_AI) },
+                                    onOpenAddTransaction = { openNewTransaction(null) },
+                                    onOpenSettings = { navigateTo(ROUTE_SETTINGS) },
                                     onUpsertBudget = viewModel::upsertBudget
                                 )
                             }
@@ -507,7 +529,6 @@ fun DompetKuApp(
                                     onToggleAppLock = viewModel::setAppLockEnabled,
                                     onToggleHideBalance = viewModel::setHideBalanceOnHome,
                                     onToggleBlockScreenshots = viewModel::setBlockScreenshots,
-                                    onSelectAccentColor = viewModel::setAccentColorKey,
                                     onSetDailyNudge = viewModel::setDailyNudge,
                                     onBackupNowToDownloads = viewModel::performAutoBackupNow,
                                     onExportCsv = {
@@ -519,14 +540,17 @@ fun DompetKuApp(
                                             arrayOf("text/csv", "text/comma-separated-values", "application/csv", "*/*")
                                         )
                                     },
+                                    onOpenAppearance = { showAppearanceSheet = true },
                                     onOpenWallets = {
                                         walletSheetInitialTab = 1
                                         showWalletSheet = true
                                     },
-                                    onOpenAddCategory = { showAddCategoryDialog = true },
+                                    onOpenCategoryManager = { showCategoryManagerSheet = true },
                                     onOpenCategoryRules = { showCategoryRulesSheet = true },
                                     onOpenRecurringBills = { showRecurringBillsSheet = true },
-                                    onOpenTanyaAi = { navController.navigate(ROUTE_TANYA_AI) }
+                                    onOpenTanyaAi = { navController.navigate(ROUTE_TANYA_AI) },
+                                    onOpenDeleteSectionData = { showDeleteSectionDialog = true },
+                                    onOpenDeleteAllData = { showDeleteAllDialog = true }
                                 )
                             }
 
@@ -535,7 +559,9 @@ fun DompetKuApp(
                                     messages = tanyaAiMessages,
                                     isLoading = tanyaAiLoading,
                                     aiEnabled = uiState.aiSettings.aiEnabled,
+                                    hasApiKey = uiState.aiSettings.apiKey.isNotBlank(),
                                     onAskQuestion = viewModel::askTanyaAi,
+                                    onOpenSettings = { navigateTo(ROUTE_SETTINGS) },
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -543,10 +569,6 @@ fun DompetKuApp(
                     }
                 }
             }
-        } else {
-            AppLockScreen(
-                onUnlockClick = { launchBiometricPrompt() }
-            )
         }
     }
 
@@ -561,6 +583,7 @@ fun DompetKuApp(
             quickPresets = uiState.quickPresets,
             allTags = uiState.allTags,
             aiEnabled = uiState.aiSettings.aiEnabled,
+            hasApiKey = uiState.aiSettings.apiKey.isNotBlank(),
             smartEntryState = smartEntryState,
             receiptScanState = receiptScanState,
             categorySuggestionState = categorySuggestionState,
@@ -580,6 +603,7 @@ fun DompetKuApp(
             } else {
                 null
             },
+            onOpenSettings = { navigateTo(ROUTE_SETTINGS) },
             onDismiss = {
                 showTransactionSheet = false
                 editingTransaction = null
@@ -600,10 +624,51 @@ fun DompetKuApp(
         )
     }
 
-    if (showAddCategoryDialog) {
-        AddCategoryDialog(
-            onSave = viewModel::addCustomCategory,
-            onDismiss = { showAddCategoryDialog = false }
+    if (showAppearanceSheet) {
+        AppearanceCustomizationSheet(
+            settings = uiState.aiSettings,
+            onSelectThemeMode = viewModel::setThemeMode,
+            onSelectAccentColor = viewModel::setAccentColorKey,
+            onSelectCustomAccentHex = viewModel::setCustomAccentHex,
+            onToggleDynamicColor = viewModel::setDynamicColorEnabled,
+            onSelectFontSize = viewModel::setFontSizeScale,
+            onSelectCornerRoundness = viewModel::setCornerRoundness,
+            onSelectCardDensity = viewModel::setCardDensity,
+            onSelectCurrencyFormat = viewModel::setCurrencyFormatKey,
+            onSelectFirstDayOfWeek = viewModel::setFirstDayOfWeek,
+            onSelectMonthStartDay = viewModel::setMonthStartDay,
+            onUpdateHomeLayout = viewModel::setHomeLayoutConfig,
+            onDismiss = { showAppearanceSheet = false }
+        )
+    }
+
+    if (showCategoryManagerSheet) {
+        CategoryManagerSheet(
+            categories = uiState.categories,
+            onAddCategory = viewModel::addCustomCategory,
+            onUpdateCategory = viewModel::updateCategory,
+            onReorderCategories = viewModel::reorderCategories,
+            onDeleteCategory = viewModel::deleteCategorySafely,
+            onDismiss = { showCategoryManagerSheet = false }
+        )
+    }
+
+    if (showDeleteSectionDialog) {
+        DeleteSectionDataDialog(
+            txCount = uiState.allTransactions.size,
+            budgetCount = uiState.budgets.size,
+            goalCount = uiState.savingsGoals.size,
+            debtCount = uiState.debts.size,
+            billCount = uiState.recurringBills.size,
+            onDeleteSection = viewModel::deleteSectionData,
+            onDismiss = { showDeleteSectionDialog = false }
+        )
+    }
+
+    if (showDeleteAllDialog) {
+        DeleteAllDataDialog(
+            onConfirmDeleteAll = viewModel::deleteAllUserData,
+            onDismiss = { showDeleteAllDialog = false }
         )
     }
 

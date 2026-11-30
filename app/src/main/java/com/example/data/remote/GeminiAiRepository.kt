@@ -46,7 +46,7 @@ class GeminiAiRepository(
     ): Result<SmartEntryDraft> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("API Key Gemini belum diisi. Atur terlebih dahulu di Pengaturan.")
+                IllegalStateException("Atur API key di Pengaturan")
             )
         }
 
@@ -133,7 +133,7 @@ class GeminiAiRepository(
     ): Result<ReceiptScanDraft> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("API Key Gemini belum diisi. Atur di Pengaturan atau isi manual.")
+                IllegalStateException("Atur API key di Pengaturan")
             )
         }
 
@@ -274,7 +274,7 @@ class GeminiAiRepository(
     ): Result<List<String>> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("API Key Gemini belum diisi. Masukkan API Key di menu Pengaturan.")
+                IllegalStateException("Atur API key di Pengaturan")
             )
         }
         if (totalIncome == 0L && totalExpense == 0L) {
@@ -339,7 +339,7 @@ class GeminiAiRepository(
     ): Result<String> = withContext(Dispatchers.IO) {
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("API Key Gemini belum diisi. Atur API Key Anda di Pengaturan.")
+                IllegalStateException("Atur API key di Pengaturan")
             )
         }
 

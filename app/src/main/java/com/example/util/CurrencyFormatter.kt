@@ -8,26 +8,68 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
+data class CurrencyFormatOption(
+    val key: String,
+    val label: String,
+    val symbol: String,
+    val groupingSep: Char,
+    val decimalSep: Char
+)
+
 object CurrencyFormatter {
     private val indonesiaLocale = Locale("id", "ID")
-    private val symbols = DecimalFormatSymbols(indonesiaLocale).apply {
-        groupingSeparator = '.'
-        decimalSeparator = ','
+
+    val supportedFormats = listOf(
+        CurrencyFormatOption("RP_DOT", "Rp 1.250.000", "Rp", '.', ','),
+        CurrencyFormatOption("RP_COMMA", "Rp 1,250,000", "Rp", ',', '.'),
+        CurrencyFormatOption("IDR_DOT", "IDR 1.250.000", "IDR", '.', ','),
+        CurrencyFormatOption("USD_COMMA", "$ 1,250,000", "$", ',', '.'),
+        CurrencyFormatOption("SGD_COMMA", "S$ 1,250,000", "S$", ',', '.'),
+        CurrencyFormatOption("MYR_COMMA", "RM 1,250,000", "RM", ',', '.'),
+        CurrencyFormatOption("EUR_DOT", "€ 1.250.000", "€", '.', ',')
+    )
+
+    @Volatile
+    var activeFormat: CurrencyFormatOption = supportedFormats.first()
+        private set
+
+    fun setActiveFormatKey(key: String) {
+        activeFormat = supportedFormats.firstOrNull { it.key == key } ?: supportedFormats.first()
     }
 
-    fun formatRupiah(amount: Long, showPlusSign: Boolean = false): String {
-        val formatter = DecimalFormat("#,##0", symbols)
-        val formattedNumber = formatter.format(abs(amount))
-        return when {
-            amount < 0 -> "-Rp $formattedNumber"
-            showPlusSign && amount > 0 -> "+Rp $formattedNumber"
-            else -> "Rp $formattedNumber"
+    fun formatOptionForKey(key: String): CurrencyFormatOption {
+        return supportedFormats.firstOrNull { it.key == key } ?: supportedFormats.first()
+    }
+
+    private fun activeSymbols(opt: CurrencyFormatOption = activeFormat): DecimalFormatSymbols {
+        return DecimalFormatSymbols(indonesiaLocale).apply {
+            groupingSeparator = opt.groupingSep
+            decimalSeparator = opt.decimalSep
         }
     }
 
-    fun formatPlainNumber(amount: Long): String {
-        val formatter = DecimalFormat("#,##0", symbols)
+    fun formatRupiah(
+        amount: Long,
+        showPlusSign: Boolean = false,
+        formatOption: CurrencyFormatOption = activeFormat
+    ): String {
+        val formatter = DecimalFormat("#,##0", activeSymbols(formatOption))
+        val formattedNumber = formatter.format(abs(amount))
+        val sym = formatOption.symbol
+        return when {
+            amount < 0 -> "-$sym $formattedNumber"
+            showPlusSign && amount > 0 -> "+$sym $formattedNumber"
+            else -> "$sym $formattedNumber"
+        }
+    }
+
+    fun formatPlainNumber(amount: Long, formatOption: CurrencyFormatOption = activeFormat): String {
+        val formatter = DecimalFormat("#,##0", activeSymbols(formatOption))
         return formatter.format(abs(amount))
+    }
+
+    fun formatCompactWithSymbol(amount: Long, formatOption: CurrencyFormatOption = activeFormat): String {
+        return "${formatOption.symbol} ${formatCompactRupiah(amount)}"
     }
 
     fun formatCompactRupiah(amount: Long): String {
@@ -74,6 +116,19 @@ object CurrencyFormatter {
         return "${monthNames[safeMonth]} $year"
     }
 
+    fun formatPeriodRangeLabel(year: Int, monthZeroBased: Int, monthStartDay: Int): String {
+        if (monthStartDay <= 1) return formatMonthYear(year, monthZeroBased)
+        val (startMs, endExclusiveMs) = monthRangeMillis(year, monthZeroBased, monthStartDay)
+        val startCal = Calendar.getInstance().apply { timeInMillis = startMs }
+        val endCal = Calendar.getInstance().apply { timeInMillis = endExclusiveMs - 1L }
+        val sDay = startCal.get(Calendar.DAY_OF_MONTH)
+        val sMon = shortMonthNames[startCal.get(Calendar.MONTH)]
+        val eDay = endCal.get(Calendar.DAY_OF_MONTH)
+        val eMon = shortMonthNames[endCal.get(Calendar.MONTH)]
+        val eYear = endCal.get(Calendar.YEAR)
+        return "$sDay $sMon - $eDay $eMon $eYear"
+    }
+
     fun shortMonthLabel(monthZeroBased: Int): String {
         val safeMonth = monthZeroBased.coerceIn(0, 11)
         return shortMonthNames[safeMonth]
@@ -118,11 +173,17 @@ object CurrencyFormatter {
         }
     }
 
-    fun monthRangeMillis(year: Int, monthZeroBased: Int): Pair<Long, Long> {
+    /**
+     * Returns [startMillis, endExclusiveMillis) for a billing/payday month.
+     * If monthStartDay == 1: standard calendar month 1st..end.
+     * If monthStartDay > 1 (e.g. 25): from 25th of selected month to 25th of next month.
+     */
+    fun monthRangeMillis(year: Int, monthZeroBased: Int, monthStartDay: Int = 1): Pair<Long, Long> {
+        val safeDay = monthStartDay.coerceIn(1, 28)
         val startCal = Calendar.getInstance().apply {
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, monthZeroBased)
-            set(Calendar.DAY_OF_MONTH, 1)
+            set(Calendar.DAY_OF_MONTH, safeDay.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH)))
             set(Calendar.HOUR_OF_DAY, 0)
             set(Calendar.MINUTE, 0)
             set(Calendar.SECOND, 0)
@@ -130,8 +191,21 @@ object CurrencyFormatter {
         }
         val endCal = (startCal.clone() as Calendar).apply {
             add(Calendar.MONTH, 1)
+            set(Calendar.DAY_OF_MONTH, safeDay.coerceAtMost(getActualMaximum(Calendar.DAY_OF_MONTH)))
         }
         return startCal.timeInMillis to endCal.timeInMillis
+    }
+
+    /**
+     * Computes which (year, monthZeroBased) period contains 'nowMillis' given monthStartDay.
+     */
+    fun activeYearMonthForDay(monthStartDay: Int, nowMillis: Long = System.currentTimeMillis()): Pair<Int, Int> {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val safeDay = monthStartDay.coerceIn(1, 28)
+        if (safeDay > 1 && cal.get(Calendar.DAY_OF_MONTH) < safeDay) {
+            cal.add(Calendar.MONTH, -1)
+        }
+        return cal.get(Calendar.YEAR) to cal.get(Calendar.MONTH)
     }
 
     private fun isSameDay(a: Calendar, b: Calendar): Boolean {

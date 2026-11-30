@@ -34,9 +34,11 @@ fun BudgetEditDialog(
     onDismiss: () -> Unit
 ) {
     val semanticColors = LocalDompetColors.current
+    val symbol = com.example.util.CurrencyFormatter.activeFormat.symbol
     var limitText by remember(category, currentLimit) {
         mutableStateOf(if (currentLimit > 0L) currentLimit.toString() else "")
     }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -54,8 +56,8 @@ fun BudgetEditDialog(
                 OutlinedTextField(
                     value = limitText,
                     onValueChange = { raw -> limitText = raw.filter { it.isDigit() } },
-                    label = { Text("Batas Bulanan (Rp)") },
-                    placeholder = { Text("1500000") },
+                    label = { Text("Batas Bulanan ($symbol)") },
+                    placeholder = { Text("0") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -89,10 +91,7 @@ fun BudgetEditDialog(
             Row {
                 if (currentLimit > 0L) {
                     TextButton(
-                        onClick = {
-                            onSave(0L)
-                            onDismiss()
-                        }
+                        onClick = { showDeleteConfirm = true }
                     ) {
                         Text("Hapus", color = semanticColors.expense)
                     }
@@ -103,6 +102,28 @@ fun BudgetEditDialog(
             }
         }
     )
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Hapus Anggaran ${category.name}?") },
+            text = { Text("Batas anggaran bulanan untuk kategori ini akan dihapus.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSave(0L)
+                        showDeleteConfirm = false
+                        onDismiss()
+                    }
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @Composable
@@ -122,7 +143,7 @@ fun AddCategoryDialog(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text("Nama Kategori") },
-                    placeholder = { Text("Misal: Investasi / Sedekah") },
+                    placeholder = { Text("Masukkan nama kategori") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp)

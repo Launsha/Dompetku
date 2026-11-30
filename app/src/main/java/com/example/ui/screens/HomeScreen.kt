@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.datastore.HomeCardSection
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
 import com.example.ui.BudgetAlertLevel
@@ -65,10 +66,10 @@ import com.example.ui.DompetUiState
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.TransactionRowCard
 import com.example.ui.components.pressScaleClickable
+import com.example.ui.theme.LocalDompetAppearance
 import com.example.ui.theme.LocalDompetColors
 import com.example.util.CategoryIconMapper
 import com.example.util.CurrencyFormatter
-import java.util.Calendar
 
 @Composable
 fun HomeScreen(
@@ -86,13 +87,18 @@ fun HomeScreen(
     onNavigateToBudgets: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val appearance = LocalDompetAppearance.current
     val categoryMap = remember(uiState.categories) { uiState.categories.associateBy { it.id } }
     val walletMap = remember(uiState.wallets) { uiState.wallets.associateBy { it.id } }
     val hideBalance = uiState.aiSettings.hideBalanceOnHome
+    val homeLayout = remember(uiState.aiSettings.homeLayoutConfig) {
+        uiState.aiSettings.parsedHomeLayout()
+    }
+    val currSymbol = CurrencyFormatter.activeFormat.symbol
 
-    val currentMonthLabel = remember {
-        val cal = Calendar.getInstance()
-        CurrencyFormatter.formatMonthYear(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH))
+    val currentMonthLabel = remember(uiState.aiSettings.monthStartDay) {
+        val (y, m) = CurrencyFormatter.activeYearMonthForDay(uiState.aiSettings.monthStartDay)
+        CurrencyFormatter.formatPeriodRangeLabel(y, m, uiState.aiSettings.monthStartDay)
     }
 
     if (uiState.isLoading) {
@@ -114,7 +120,7 @@ fun HomeScreen(
                 .fillMaxSize()
                 .widthIn(max = 720.dp),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(appearance.sectionSpacing)
         ) {
             // Top Header
             item {
@@ -185,219 +191,225 @@ fun HomeScreen(
                 }
             }
 
-            // Calm Banking Hero Balance + Net Worth Card
-            item {
-                HeroBalanceCard(
-                    totalBalance = uiState.totalBalance,
-                    netWorth = uiState.netWorth,
-                    monthIncome = uiState.currentMonthIncome,
-                    monthExpense = uiState.currentMonthExpense,
-                    hideBalance = hideBalance
-                )
-            }
-
-            // Wallets Strip
-            item {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Dompet Saya",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        TextButton(
-                            onClick = { onOpenWallets(1) },
-                            modifier = Modifier.testTag("manage_wallets_btn")
-                        ) {
-                            Text("Kelola")
+            // Dynamic Home Sections ordered & filtered by Settings > Tampilan > Tata Letak Beranda
+            homeLayout.filter { it.visible }.forEach { layoutItem ->
+                when (layoutItem.section) {
+                    HomeCardSection.HERO -> {
+                        item(key = "section_hero") {
+                            HeroBalanceCard(
+                                totalBalance = uiState.totalBalance,
+                                netWorth = uiState.netWorth,
+                                monthIncome = uiState.currentMonthIncome,
+                                monthExpense = uiState.currentMonthExpense,
+                                hideBalance = hideBalance
+                            )
                         }
                     }
+                    HomeCardSection.WALLETS -> {
+                        item(key = "section_wallets") {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Dompet Saya",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+                                    TextButton(
+                                        onClick = { onOpenWallets(1) },
+                                        modifier = Modifier.testTag("manage_wallets_btn")
+                                    ) {
+                                        Text("Kelola")
+                                    }
+                                }
 
-                    if (uiState.wallets.isEmpty()) {
-                        EmptyStateView(
-                            icon = Icons.Rounded.AccountBalanceWallet,
-                            title = "Belum Ada Dompet",
-                            subtitle = "Tambahkan dompet Tunai, Bank, atau E-Wallet untuk mencatat saldo.",
-                            actionLabel = "Tambah Dompet",
-                            onAction = { onOpenWallets(1) }
-                        )
-                    } else {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(end = 4.dp)
-                        ) {
-                            items(uiState.wallets, key = { it.id }) { wallet ->
-                                WalletMiniCard(
-                                    wallet = wallet,
-                                    hideBalance = hideBalance,
-                                    onClick = { onOpenWallets(1) }
+                                if (uiState.wallets.isEmpty()) {
+                                    EmptyStateView(
+                                        icon = Icons.Rounded.AccountBalanceWallet,
+                                        title = "Belum Ada Dompet",
+                                        subtitle = "Tambahkan dompet Tunai, Bank, atau E-Wallet untuk mulai mencatat saldo.",
+                                        actionLabel = "Buat Dompet Pertama",
+                                        onAction = { onOpenWallets(1) }
+                                    )
+                                } else {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        contentPadding = PaddingValues(end = 4.dp)
+                                    ) {
+                                        items(uiState.wallets, key = { it.id }) { wallet ->
+                                            WalletMiniCard(
+                                                wallet = wallet,
+                                                hideBalance = hideBalance,
+                                                onClick = { onOpenWallets(1) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HomeCardSection.MODULES -> {
+                        item(key = "section_modules") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickModuleCard(
+                                    icon = Icons.Rounded.Savings,
+                                    title = "Tabungan",
+                                    subtitle = "${uiState.savingsGoals.size} Target",
+                                    value = if (hideBalance) "$currSymbol ••••••" else CurrencyFormatter.formatCompactWithSymbol(
+                                        uiState.savingsGoals.sumOf { it.savedAmount }
+                                    ),
+                                    onClick = onOpenSavingsGoals,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_goals_card")
+                                )
+                                QuickModuleCard(
+                                    icon = Icons.Rounded.Handshake,
+                                    title = "Hutang/Piutang",
+                                    subtitle = if (hideBalance) "Tersembunyi" else "+${CurrencyFormatter.formatCompactRupiah(uiState.owedToMeTotal)} / -${CurrencyFormatter.formatCompactRupiah(uiState.iOweTotal)}",
+                                    value = "${uiState.debts.count { !it.isPaid }} Aktif",
+                                    onClick = onOpenDebts,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_debts_card")
+                                )
+                                QuickModuleCard(
+                                    icon = Icons.Rounded.EventRepeat,
+                                    title = "Tagihan",
+                                    subtitle = "${uiState.recurringBills.count { it.isActive }} Rutin",
+                                    value = "${uiState.upcomingBills.size} Segera",
+                                    onClick = onOpenRecurringBills,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_bills_card")
                                 )
                             }
                         }
                     }
-                }
-            }
-
-            // Quick Feature Hub: Savings Goals, Debts (Hutang/Piutang), Recurring Bills
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    QuickModuleCard(
-                        icon = Icons.Rounded.Savings,
-                        title = "Tabungan",
-                        subtitle = "${uiState.savingsGoals.size} Target",
-                        value = if (hideBalance) "••••••" else CurrencyFormatter.formatCompactRupiah(
-                            uiState.savingsGoals.sumOf { it.savedAmount }
-                        ).let { "Rp $it" },
-                        onClick = onOpenSavingsGoals,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_goals_card")
-                    )
-                    QuickModuleCard(
-                        icon = Icons.Rounded.Handshake,
-                        title = "Hutang/Piutang",
-                        subtitle = if (hideBalance) "Tersembunyi" else "+${CurrencyFormatter.formatCompactRupiah(uiState.owedToMeTotal)} / -${CurrencyFormatter.formatCompactRupiah(uiState.iOweTotal)}",
-                        value = "${uiState.debts.count { !it.isPaid }} Aktif",
-                        onClick = onOpenDebts,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_debts_card")
-                    )
-                    QuickModuleCard(
-                        icon = Icons.Rounded.EventRepeat,
-                        title = "Tagihan",
-                        subtitle = "${uiState.recurringBills.count { it.isActive }} Rutin",
-                        value = "${uiState.upcomingBills.size} Segera",
-                        onClick = onOpenRecurringBills,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("home_bills_card")
-                    )
-                }
-            }
-
-            // Upcoming Bills (Next 7 Days)
-            if (uiState.upcomingBills.isNotEmpty()) {
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                    HomeCardSection.BILLS -> {
+                        if (uiState.upcomingBills.isNotEmpty()) {
+                            item(key = "section_bills") {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(appearance.largeRadius),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    tonalElevation = 1.dp
+                                ) {
+                                    Column(modifier = Modifier.padding(appearance.cardPadding)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Tagihan Mendatang (7 Hari)",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            TextButton(onClick = onOpenRecurringBills) {
+                                                Text("Semua")
+                                            }
+                                        }
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            uiState.upcomingBills.forEach { item ->
+                                                val dueLabel = when (item.daysUntilDue) {
+                                                    0 -> "Hari ini"
+                                                    1 -> "Besok"
+                                                    else -> "${item.daysUntilDue} hari lagi"
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                ) {
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(item.bill.name, style = MaterialTheme.typography.titleSmall)
+                                                        Text(
+                                                            "$dueLabel • ${CurrencyFormatter.formatRupiah(item.bill.amount)}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                    Button(
+                                                        onClick = { onPayBillNow(item.bill.id) },
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                        shape = RoundedCornerShape(appearance.smallRadius),
+                                                        modifier = Modifier.testTag("pay_bill_now_${item.bill.id}")
+                                                    ) {
+                                                        Text("Bayar sekarang", style = MaterialTheme.typography.labelMedium)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    HomeCardSection.BUDGETS -> {
+                        if (uiState.currentBudgetProgressList.isNotEmpty()) {
+                            item(key = "section_budgets") {
+                                BudgetHighlightSection(
+                                    budgets = uiState.currentBudgetProgressList,
+                                    onSeeAll = onNavigateToBudgets
+                                )
+                            }
+                        }
+                    }
+                    HomeCardSection.RECENT -> {
+                        item(key = "section_recent_header") {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Tagihan Mendatang (7 Hari)",
-                                    style = MaterialTheme.typography.titleMedium
+                                    text = "10 Transaksi Terakhir",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
-                                TextButton(onClick = onOpenRecurringBills) {
-                                    Text("Semua")
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                uiState.upcomingBills.forEach { item ->
-                                    val dueLabel = when (item.daysUntilDue) {
-                                        0 -> "Hari ini"
-                                        1 -> "Besok"
-                                        else -> "${item.daysUntilDue} hari lagi"
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(item.bill.name, style = MaterialTheme.typography.titleSmall)
-                                            Text(
-                                                "$dueLabel • ${CurrencyFormatter.formatRupiah(item.bill.amount)}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Button(
-                                            onClick = { onPayBillNow(item.bill.id) },
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                            shape = RoundedCornerShape(10.dp),
-                                            modifier = Modifier.testTag("pay_bill_now_${item.bill.id}")
-                                        ) {
-                                            Text("Bayar sekarang", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
+                                TextButton(
+                                    onClick = onNavigateToHistory,
+                                    modifier = Modifier.testTag("see_all_history_btn")
+                                ) {
+                                    Text("Lihat Semua")
                                 }
                             }
                         }
+
+                        if (uiState.recentTransactions.isEmpty()) {
+                            item(key = "section_recent_empty") {
+                                EmptyStateView(
+                                    icon = Icons.Rounded.ReceiptLong,
+                                    title = "Belum Ada Transaksi",
+                                    subtitle = "Catat pemasukan atau pengeluaran pertama Anda sekarang.",
+                                    actionLabel = "Tambah transaksi pertama",
+                                    onAction = onOpenAddTransaction
+                                )
+                            }
+                        } else {
+                            items(
+                                items = uiState.recentTransactions,
+                                key = { it.id }
+                            ) { tx ->
+                                val isSplit = (uiState.splitsByTransactionId[tx.id]?.size ?: 0) >= 2
+                                TransactionRowCard(
+                                    transaction = tx,
+                                    category = categoryMap[tx.categoryId],
+                                    wallet = walletMap[tx.walletId],
+                                    isSplit = isSplit,
+                                    onClick = { onEditTransaction(tx) },
+                                    modifier = Modifier.testTag("recent_tx_${tx.id}")
+                                )
+                            }
+                        }
                     }
-                }
-            }
-
-            // Budget Alerts & Summary
-            if (uiState.currentBudgetProgressList.isNotEmpty()) {
-                item {
-                    BudgetHighlightSection(
-                        budgets = uiState.currentBudgetProgressList,
-                        onSeeAll = onNavigateToBudgets
-                    )
-                }
-            }
-
-            // Last 10 Transactions Header
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "10 Transaksi Terakhir",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    TextButton(
-                        onClick = onNavigateToHistory,
-                        modifier = Modifier.testTag("see_all_history_btn")
-                    ) {
-                        Text("Lihat Semua")
-                    }
-                }
-            }
-
-            if (uiState.recentTransactions.isEmpty()) {
-                item {
-                    EmptyStateView(
-                        icon = Icons.Rounded.ReceiptLong,
-                        title = "Belum Ada Transaksi",
-                        subtitle = "Ketuk tombol + di bawah untuk mencatat pemasukan atau pengeluaran pertama Anda.",
-                        actionLabel = "Catat Sekarang",
-                        onAction = onOpenAddTransaction
-                    )
-                }
-            } else {
-                items(
-                    items = uiState.recentTransactions,
-                    key = { it.id }
-                ) { tx ->
-                    val isSplit = (uiState.splitsByTransactionId[tx.id]?.size ?: 0) >= 2
-                    TransactionRowCard(
-                        transaction = tx,
-                        category = categoryMap[tx.categoryId],
-                        wallet = walletMap[tx.walletId],
-                        isSplit = isSplit,
-                        onClick = { onEditTransaction(tx) },
-                        modifier = Modifier.testTag("recent_tx_${tx.id}")
-                    )
                 }
             }
         }
@@ -413,6 +425,8 @@ private fun HeroBalanceCard(
     hideBalance: Boolean
 ) {
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
+    val symbol = CurrencyFormatter.activeFormat.symbol
     val brush = Brush.linearGradient(
         colors = listOf(semanticColors.heroStart, semanticColors.heroEnd)
     )
@@ -420,7 +434,7 @@ private fun HeroBalanceCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape(appearance.largeRadius))
             .background(brush)
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
@@ -439,7 +453,7 @@ private fun HeroBalanceCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(20.dp)
+                .padding(appearance.cardPadding + 4.dp)
         ) {
             Text(
                 text = "Total Saldo Semua Dompet",
@@ -448,7 +462,7 @@ private fun HeroBalanceCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (hideBalance) "Rp •••••••" else CurrencyFormatter.formatRupiah(totalBalance),
+                text = if (hideBalance) "$symbol •••••••" else CurrencyFormatter.formatRupiah(totalBalance),
                 style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                 color = semanticColors.onHero,
                 maxLines = 1,
@@ -457,7 +471,7 @@ private fun HeroBalanceCard(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Kekayaan Bersih: ${if (hideBalance) "Rp •••••••" else CurrencyFormatter.formatRupiah(netWorth)}",
+                text = "Kekayaan Bersih: ${if (hideBalance) "$symbol •••••••" else CurrencyFormatter.formatRupiah(netWorth)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = semanticColors.onHero.copy(alpha = 0.85f),
                 modifier = Modifier.testTag("net_worth_text")
@@ -471,13 +485,13 @@ private fun HeroBalanceCard(
             ) {
                 HeroCashflowPill(
                     label = "Pemasukan",
-                    amount = if (hideBalance) "Rp •••••" else CurrencyFormatter.formatRupiah(monthIncome),
+                    amount = if (hideBalance) "$symbol •••••" else CurrencyFormatter.formatRupiah(monthIncome),
                     isIncome = true,
                     modifier = Modifier.weight(1f)
                 )
                 HeroCashflowPill(
                     label = "Pengeluaran",
-                    amount = if (hideBalance) "Rp •••••" else CurrencyFormatter.formatRupiah(monthExpense),
+                    amount = if (hideBalance) "$symbol •••••" else CurrencyFormatter.formatRupiah(monthExpense),
                     isIncome = false,
                     modifier = Modifier.weight(1f)
                 )
@@ -548,15 +562,16 @@ private fun QuickModuleCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val appearance = LocalDompetAppearance.current
     Surface(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(appearance.cardRadius))
             .pressScaleClickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding((appearance.cardPadding.value - 2).coerceAtLeast(10f).dp)) {
             Icon(
                 imageVector = icon,
                 contentDescription = title,
@@ -595,21 +610,23 @@ private fun WalletMiniCard(
     hideBalance: Boolean,
     onClick: () -> Unit
 ) {
+    val appearance = LocalDompetAppearance.current
+    val symbol = CurrencyFormatter.activeFormat.symbol
     Surface(
         modifier = Modifier
             .width(152.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(appearance.cardRadius))
             .pressScaleClickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(appearance.cardRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(appearance.cardPadding)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
                         .size(32.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(appearance.smallRadius))
                         .background(MaterialTheme.colorScheme.primaryContainer),
                     contentAlignment = Alignment.Center
                 ) {
@@ -631,7 +648,7 @@ private fun WalletMiniCard(
             }
             Spacer(modifier = Modifier.height(10.dp))
             Text(
-                text = if (hideBalance) "Rp •••••" else CurrencyFormatter.formatRupiah(wallet.balance),
+                text = if (hideBalance) "$symbol •••••" else CurrencyFormatter.formatRupiah(wallet.balance),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
@@ -647,15 +664,16 @@ private fun BudgetHighlightSection(
     onSeeAll: () -> Unit
 ) {
     val semanticColors = LocalDompetColors.current
+    val appearance = LocalDompetAppearance.current
     val alertCount = budgets.count { it.alertLevel != BudgetAlertLevel.SAFE }
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(appearance.largeRadius),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 1.dp
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(appearance.cardPadding)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,

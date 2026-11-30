@@ -41,7 +41,7 @@ import com.example.data.local.entity.WalletEntity
         QuickPresetEntity::class,
         CategoryRuleEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(DompetTypeConverters::class)
@@ -150,6 +150,22 @@ abstract class DompetDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN colorHex TEXT NOT NULL DEFAULT '#64748B'")
+                db.execSQL("ALTER TABLE categories ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
+                // Preserve clean visual colors for existing default categories without wiping data
+                db.execSQL("UPDATE categories SET colorHex = '#F97316', sortOrder = 0 WHERE LOWER(name) = 'makan'")
+                db.execSQL("UPDATE categories SET colorHex = '#0EA5E9', sortOrder = 1 WHERE LOWER(name) = 'transport'")
+                db.execSQL("UPDATE categories SET colorHex = '#8B5CF6', sortOrder = 2 WHERE LOWER(name) = 'belanja'")
+                db.execSQL("UPDATE categories SET colorHex = '#F59E0B', sortOrder = 3 WHERE LOWER(name) = 'tagihan'")
+                db.execSQL("UPDATE categories SET colorHex = '#F43F5E', sortOrder = 4 WHERE LOWER(name) = 'hiburan'")
+                db.execSQL("UPDATE categories SET colorHex = '#14B8A6', sortOrder = 5 WHERE LOWER(name) = 'kesehatan'")
+                db.execSQL("UPDATE categories SET colorHex = '#10B981', sortOrder = 6 WHERE LOWER(name) = 'gaji'")
+                db.execSQL("UPDATE categories SET colorHex = '#64748B', sortOrder = 7 WHERE LOWER(name) = 'lainnya'")
+            }
+        }
+
         fun getInstance(context: Context): DompetDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -157,7 +173,7 @@ abstract class DompetDatabase : RoomDatabase() {
                     DompetDatabase::class.java,
                     "dompetku_database.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

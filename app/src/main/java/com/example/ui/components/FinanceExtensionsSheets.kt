@@ -29,12 +29,15 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventRepeat
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Rule
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -89,10 +92,13 @@ fun SavingsGoalsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val semanticColors = LocalDompetColors.current
+    val currencySymbol = CurrencyFormatter.activeFormat.symbol
     var name by remember { mutableStateOf("") }
     var targetText by remember { mutableStateOf("") }
     var monthsText by remember { mutableStateOf("6") }
     var adjustTargetGoal by remember { mutableStateOf<Pair<SavingsGoalEntity, Boolean>?>(null) } // goal, isAdd
+    var deleteGoalTarget by remember { mutableStateOf<SavingsGoalEntity?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -124,7 +130,7 @@ fun SavingsGoalsSheet(
                 EmptyStateView(
                     icon = Icons.Rounded.Savings,
                     title = "Belum Ada Target Tabungan",
-                    subtitle = "Buat target dana darurat, liburan, atau gadget di bawah."
+                    subtitle = "Tambahkan target tabungan untuk memantau progres secara berkala."
                 )
             } else {
                 goals.forEach { goal ->
@@ -132,7 +138,7 @@ fun SavingsGoalsSheet(
                         goal = goal,
                         onAddMoney = { adjustTargetGoal = goal to true },
                         onWithdrawMoney = { adjustTargetGoal = goal to false },
-                        onDelete = { onDeleteGoal(goal.id) }
+                        onDelete = { deleteGoalTarget = goal }
                     )
                 }
             }
@@ -150,7 +156,7 @@ fun SavingsGoalsSheet(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text("Nama Target") },
-                        placeholder = { Text("Misal: Dana Darurat") },
+                        placeholder = { Text("Nama target tabungan") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
@@ -159,7 +165,8 @@ fun SavingsGoalsSheet(
                         OutlinedTextField(
                             value = targetText,
                             onValueChange = { targetText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Target (Rp)") },
+                            label = { Text("Target ($currencySymbol)") },
+                            placeholder = { Text("0") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1.4f),
@@ -217,7 +224,7 @@ fun SavingsGoalsSheet(
                 OutlinedTextField(
                     value = amountStr,
                     onValueChange = { amountStr = it.filter { c -> c.isDigit() } },
-                    label = { Text("Nominal (Rp)") },
+                    label = { Text("Nominal ($currencySymbol)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -239,6 +246,29 @@ fun SavingsGoalsSheet(
             },
             dismissButton = {
                 TextButton(onClick = { adjustTargetGoal = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    val pendingDeleteGoal = deleteGoalTarget
+    if (pendingDeleteGoal != null) {
+        AlertDialog(
+            onDismissRequest = { deleteGoalTarget = null },
+            title = { Text("Hapus Target ${pendingDeleteGoal.name}?") },
+            text = { Text("Target tabungan ini akan dihapus dari daftar Anda.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteGoal(pendingDeleteGoal.id)
+                        deleteGoalTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteGoalTarget = null }) { Text("Batal") }
             }
         )
     }
@@ -374,6 +404,7 @@ fun RecurringBillsSheet(
 ) {
     val context = LocalContext.current
     val semanticColors = LocalDompetColors.current
+    val currencySymbol = CurrencyFormatter.activeFormat.symbol
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var hasNotifPermission by remember {
@@ -400,6 +431,7 @@ fun RecurringBillsSheet(
     var selectedWalletId by remember(wallets) {
         mutableLongStateOf(wallets.firstOrNull()?.id ?: 0L)
     }
+    var deleteBillTarget by remember { mutableStateOf<RecurringBillEntity?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -454,39 +486,46 @@ fun RecurringBillsSheet(
                 }
             }
 
-            bills.forEach { bill ->
-                val isPaid = RecurringBillHelper.isPaidForCurrentPeriod(bill)
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(bill.name, style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "${CurrencyFormatter.formatRupiah(bill.amount)} • ${RecurringBillHelper.repeatLabelIndo(bill.repeat)} (Tgl/Hari ${bill.dueDay})",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            if (bills.isEmpty()) {
+                EmptyStateView(
+                    icon = Icons.Rounded.EventRepeat,
+                    title = "Belum Ada Tagihan Berulang",
+                    subtitle = "Tambahkan tagihan rutin untuk menerima pengingat sebelum jatuh tempo."
+                )
+            } else {
+                bills.forEach { bill ->
+                    val isPaid = RecurringBillHelper.isPaidForCurrentPeriod(bill)
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(bill.name, style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "${CurrencyFormatter.formatRupiah(bill.amount)} • ${RecurringBillHelper.repeatLabelIndo(bill.repeat)} (Tgl/Hari ${bill.dueDay})",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = bill.isActive,
+                                    onCheckedChange = { active -> onSaveBill(bill.copy(isActive = active)) }
                                 )
+                                IconButton(onClick = { deleteBillTarget = bill }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Hapus tagihan",
+                                        tint = semanticColors.expense
+                                    )
+                                }
                             }
-                            Switch(
-                                checked = bill.isActive,
-                                onCheckedChange = { active -> onSaveBill(bill.copy(isActive = active)) }
-                            )
-                            IconButton(onClick = { onDeleteBill(bill.id) }) {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Hapus tagihan",
-                                    tint = semanticColors.expense
-                                )
-                            }
-                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -505,6 +544,7 @@ fun RecurringBillsSheet(
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
                                     Text("Bayar sekarang", style = MaterialTheme.typography.labelMedium)
+                                }
                                 }
                             }
                         }
@@ -526,7 +566,7 @@ fun RecurringBillsSheet(
                         value = name,
                         onValueChange = { name = it },
                         label = { Text("Nama Tagihan") },
-                        placeholder = { Text("Misal: Internet WiFi") },
+                        placeholder = { Text("Nama tagihan berulang") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
@@ -535,7 +575,8 @@ fun RecurringBillsSheet(
                         OutlinedTextField(
                             value = amountText,
                             onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Nominal (Rp)") },
+                            label = { Text("Nominal ($currencySymbol)") },
+                            placeholder = { Text("0") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1.4f),
@@ -569,13 +610,21 @@ fun RecurringBillsSheet(
                             )
                         }
                     }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(wallets, key = { it.id }) { w ->
-                            FilterChip(
-                                selected = selectedWalletId == w.id,
-                                onClick = { selectedWalletId = w.id },
-                                label = { Text(w.name) }
-                            )
+                    if (wallets.isEmpty()) {
+                        Text(
+                            text = "Buat dompet terlebih dahulu untuk mencatat pembayaran tagihan.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semanticColors.expense
+                        )
+                    } else {
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(wallets, key = { it.id }) { w ->
+                                FilterChip(
+                                    selected = selectedWalletId == w.id,
+                                    onClick = { selectedWalletId = w.id },
+                                    label = { Text(w.name) }
+                                )
+                            }
                         }
                     }
                     Button(
@@ -626,6 +675,29 @@ fun RecurringBillsSheet(
             }
         )
     }
+
+    val pendingDeleteBill = deleteBillTarget
+    if (pendingDeleteBill != null) {
+        AlertDialog(
+            onDismissRequest = { deleteBillTarget = null },
+            title = { Text("Hapus Tagihan ${pendingDeleteBill.name}?") },
+            text = { Text("Tagihan berulang ini tidak akan muncul atau mengingatkan lagi.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteBill(pendingDeleteBill.id)
+                        deleteBillTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteBillTarget = null }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -638,11 +710,13 @@ fun DebtsSheet(
     onDismiss: () -> Unit
 ) {
     val semanticColors = LocalDompetColors.current
+    val currencySymbol = CurrencyFormatter.activeFormat.symbol
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var personName by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
     var type by remember { mutableStateOf("OWED_TO_ME") }
     var partialPayTarget by remember { mutableStateOf<DebtEntity?>(null) }
+    var deleteDebtTarget by remember { mutableStateOf<DebtEntity?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -709,7 +783,7 @@ fun DebtsSheet(
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
                                     )
                                 }
-                                IconButton(onClick = { onDeleteDebt(debt.id) }) {
+                                IconButton(onClick = { deleteDebtTarget = debt }) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
                                         contentDescription = "Hapus",
@@ -768,6 +842,7 @@ fun DebtsSheet(
                         value = personName,
                         onValueChange = { personName = it },
                         label = { Text("Nama Orang") },
+                        placeholder = { Text("Masukkan nama") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
@@ -775,7 +850,8 @@ fun DebtsSheet(
                     OutlinedTextField(
                         value = amountText,
                         onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                        label = { Text("Nominal (Rp)") },
+                        label = { Text("Nominal ($currencySymbol)") },
+                        placeholder = { Text("0") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -825,7 +901,7 @@ fun DebtsSheet(
                     OutlinedTextField(
                         value = payStr,
                         onValueChange = { payStr = it.filter { c -> c.isDigit() } },
-                        label = { Text("Nominal Pembayaran (Rp)") },
+                        label = { Text("Nominal Pembayaran ($currencySymbol)") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -851,6 +927,29 @@ fun DebtsSheet(
             }
         )
     }
+
+    val pendingDeleteDebt = deleteDebtTarget
+    if (pendingDeleteDebt != null) {
+        AlertDialog(
+            onDismissRequest = { deleteDebtTarget = null },
+            title = { Text("Hapus Catatan ${pendingDeleteDebt.personName}?") },
+            text = { Text("Catatan hutang/piutang ini akan dihapus secara permanen.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteDebt(pendingDeleteDebt.id)
+                        deleteDebtTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteDebtTarget = null }) { Text("Batal") }
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -862,10 +961,12 @@ fun CategoryRulesSheet(
     onDeleteRule: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val semanticColors = LocalDompetColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val categoryMap = remember(categories) { categories.associateBy { it.id } }
     var keyword by remember { mutableStateOf("") }
     var selectedCategoryId by remember(categories) { mutableLongStateOf(categories.firstOrNull()?.id ?: 0L) }
+    var deleteRuleTarget by remember { mutableStateOf<CategoryRuleEntity?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -907,7 +1008,7 @@ fun CategoryRulesSheet(
                     value = keyword,
                     onValueChange = { keyword = it },
                     label = { Text("Kata Kunci") },
-                    placeholder = { Text("misal: gojek") },
+                    placeholder = { Text("Kata kunci catatan") },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(14.dp)
@@ -935,29 +1036,64 @@ fun CategoryRulesSheet(
                 }
             }
 
-            rules.forEach { rule ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+            if (rules.isEmpty()) {
+                EmptyStateView(
+                    icon = Icons.Rounded.Rule,
+                    title = "Belum Ada Aturan Lokal",
+                    subtitle = "Tambahkan kata kunci untuk mengisi kategori otomatis secara offline."
+                )
+            } else {
+                rules.forEach { rule ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                     ) {
-                        Text(
-                            text = "\"${rule.keyword}\"  →  ${categoryMap[rule.categoryId]?.name ?: "-"}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        IconButton(onClick = { onDeleteRule(rule.id) }) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Hapus aturan")
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "\"${rule.keyword}\"  →  ${categoryMap[rule.categoryId]?.name ?: "-"}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            IconButton(onClick = { deleteRuleTarget = rule }) {
+                                Icon(
+                                    Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Hapus aturan",
+                                    tint = semanticColors.expense
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    val pendingDeleteRule = deleteRuleTarget
+    if (pendingDeleteRule != null) {
+        AlertDialog(
+            onDismissRequest = { deleteRuleTarget = null },
+            title = { Text("Hapus Aturan \"${pendingDeleteRule.keyword}\"?") },
+            text = { Text("Aturan pencocokan kategori otomatis ini akan dihapus.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteRule(pendingDeleteRule.id)
+                        deleteRuleTarget = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.expense)
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteRuleTarget = null }) { Text("Batal") }
+            }
+        )
     }
 }
 

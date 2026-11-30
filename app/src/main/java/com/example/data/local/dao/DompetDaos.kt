@@ -46,6 +46,9 @@ interface TransactionDao {
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("UPDATE transactions SET categoryId = :newCategoryId WHERE categoryId = :oldCategoryId")
+    suspend fun reassignCategory(oldCategoryId: Long, newCategoryId: Long)
+
     @Query("DELETE FROM transactions")
     suspend fun deleteAll()
 }
@@ -61,16 +64,22 @@ interface TransactionSplitDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(splits: List<TransactionSplitEntity>)
 
+    @Query("UPDATE transaction_splits SET categoryId = :newCategoryId WHERE categoryId = :oldCategoryId")
+    suspend fun reassignCategory(oldCategoryId: Long, newCategoryId: Long)
+
     @Query("DELETE FROM transaction_splits WHERE transactionId = :transactionId")
     suspend fun deleteByTransactionId(transactionId: Long)
+
+    @Query("DELETE FROM transaction_splits")
+    suspend fun deleteAll()
 }
 
 @Dao
 interface CategoryDao {
-    @Query("SELECT * FROM categories ORDER BY isDefault DESC, id ASC")
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, isDefault DESC, id ASC")
     fun observeAll(): Flow<List<CategoryEntity>>
 
-    @Query("SELECT * FROM categories ORDER BY isDefault DESC, id ASC")
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, isDefault DESC, id ASC")
     suspend fun getAllOnce(): List<CategoryEntity>
 
     @Query("SELECT COUNT(*) FROM categories")
@@ -82,8 +91,14 @@ interface CategoryDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(categories: List<CategoryEntity>): List<Long>
 
-    @Query("DELETE FROM categories WHERE id = :id AND isDefault = 0")
-    suspend fun deleteCustomById(id: Long)
+    @Update
+    suspend fun update(category: CategoryEntity)
+
+    @Update
+    suspend fun updateAll(categories: List<CategoryEntity>)
+
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM categories")
     suspend fun deleteAll()
@@ -165,6 +180,9 @@ interface SavingsGoalDao {
 
     @Query("DELETE FROM savings_goals WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM savings_goals")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -189,6 +207,9 @@ interface RecurringBillDao {
 
     @Query("DELETE FROM recurring_bills WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM recurring_bills")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -213,6 +234,9 @@ interface DebtDao {
 
     @Query("DELETE FROM debts WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM debts")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -231,6 +255,9 @@ interface QuickPresetDao {
 
     @Query("DELETE FROM quick_presets WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM quick_presets")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -250,6 +277,12 @@ interface CategoryRuleDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(rules: List<CategoryRuleEntity>)
 
+    @Query("DELETE FROM category_rules WHERE categoryId = :categoryId")
+    suspend fun deleteByCategoryId(categoryId: Long)
+
     @Query("DELETE FROM category_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM category_rules")
+    suspend fun deleteAll()
 }

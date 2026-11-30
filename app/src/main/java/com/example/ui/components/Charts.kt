@@ -83,7 +83,7 @@ fun CategoryPieChart(
                 slices.forEach { slice ->
                     val rawSweep = (slice.percentage / 100f) * 360f * animationProgress
                     val sweep = (rawSweep - gapDegrees).coerceAtLeast(1f)
-                    val sliceColor = CategoryIconMapper.colorForCategory(slice.category.name)
+                    val sliceColor = CategoryIconMapper.colorForCategory(slice.category)
                     drawArc(
                         color = sliceColor,
                         startAngle = startAngle,
@@ -104,7 +104,7 @@ fun CategoryPieChart(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = CurrencyFormatter.formatCompactRupiah(totalExpense).let { "Rp $it" },
+                    text = CurrencyFormatter.formatCompactWithSymbol(totalExpense),
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -118,7 +118,7 @@ fun CategoryPieChart(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             slices.forEach { slice ->
-                val color = CategoryIconMapper.colorForCategory(slice.category.name)
+                val color = CategoryIconMapper.colorForCategory(slice.category)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically

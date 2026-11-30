@@ -1,20 +1,25 @@
 package com.example
 
 import android.content.Context
+import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteDatabase
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.datastore.SettingsDataStore
 import com.example.data.local.DompetDatabase
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.TransactionType
 import com.example.data.local.entity.WalletEntity
+import com.example.data.repository.DataSection
+import com.example.data.repository.DompetRepository
 import com.example.util.CsvBackupBundle
 import com.example.util.CsvBackupHelper
 import com.example.util.CurrencyFormatter
 import com.example.util.IndonesianAmountParser
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -135,12 +140,22 @@ class ExampleRobolectricTest {
         val v1Db = helper.writableDatabase
         DompetDatabase.MIGRATION_1_2.migrate(v1Db)
 
+        DompetDatabase.MIGRATION_2_3.migrate(v1Db)
+
         // Verify v1 row preserved and new columns have defaults
         v1Db.query("SELECT note, amount, tags FROM transactions WHERE id = 1").use { cursor ->
             assertTrue(cursor.moveToFirst())
             assertEquals("Bakso", cursor.getString(0))
             assertEquals(25_000L, cursor.getLong(1))
             assertEquals("", cursor.getString(2))
+        }
+
+        // Verify v3 category customization columns preserved & defaulted
+        v1Db.query("SELECT name, colorHex, sortOrder FROM categories WHERE id = 1").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("Makan", cursor.getString(0))
+            assertEquals("#F97316", cursor.getString(1))
+            assertEquals(0, cursor.getInt(2))
         }
 
         // Verify new tables exist
@@ -153,5 +168,52 @@ class ExampleRobolectricTest {
 
         v1Db.close()
         context.deleteDatabase(dbName)
+    }
+
+    @Test
+    fun `fresh install seeds only 8 default categories and zero dummy data`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, DompetDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val settings = SettingsDataStore(context)
+        val repo = DompetRepository(db, settings)
+
+        repo.ensureSeeded()
+
+        val categories = db.categoryDao().getAllOnce()
+        assertEquals(8, categories.size)
+        assertEquals(0, db.walletDao().count())
+        assertTrue(db.transactionDao().getAllOnce().isEmpty())
+        assertTrue(db.budgetDao().getAllOnce().isEmpty())
+        assertTrue(db.savingsGoalDao().getAllOnce().isEmpty())
+        assertTrue(db.recurringBillDao().getAllOnce().isEmpty())
+        assertTrue(db.debtDao().getAllOnce().isEmpty())
+        assertEquals(0, db.quickPresetDao().count())
+        assertEquals(0, db.categoryRuleDao().count())
+
+        // Create a wallet + transaction, then verify selective & full clear
+        val walletId = db.walletDao().insert(WalletEntity(name = "Tunai", balance = 100_000L, icon = "tunai"))
+        repo.saveTransaction(
+            TransactionEntity(
+                type = TransactionType.EXPENSE,
+                amount = 20_000L,
+                categoryId = categories.first().id,
+                walletId = walletId,
+                note = "Catatan uji",
+                dateMillis = System.currentTimeMillis()
+            )
+        )
+        assertEquals(1, db.transactionDao().getAllOnce().size)
+
+        repo.deleteSectionData(DataSection.TRANSACTIONS, context)
+        assertTrue(db.transactionDao().getAllOnce().isEmpty())
+        assertEquals(1, db.walletDao().count())
+
+        repo.deleteAllUserData(context)
+        assertEquals(0, db.walletDao().count())
+        assertEquals(8, db.categoryDao().count())
+
+        db.close()
     }
 }

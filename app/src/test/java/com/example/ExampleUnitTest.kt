@@ -119,4 +119,40 @@ class ExampleUnitTest {
         assertTrue(RecurringBillHelper.isPaidForCurrentPeriod(paidBill, nowMs))
         assertFalse(RecurringBillHelper.isPaidForCurrentPeriod(paidBill.copy(lastPaidPeriodKey = "2020-01"), nowMs))
     }
+
+    @Test
+    fun currencyFormatter_supportsCustomFormatsAndRestoresDefault() {
+        val prevKey = CurrencyFormatter.activeFormat.key
+        try {
+            CurrencyFormatter.setActiveFormatKey("USD_COMMA")
+            assertEquals("$ 1,250,000", CurrencyFormatter.formatRupiah(1_250_000L))
+            CurrencyFormatter.setActiveFormatKey("RP_COMMA")
+            assertEquals("Rp 1,250,000", CurrencyFormatter.formatRupiah(1_250_000L))
+        } finally {
+            CurrencyFormatter.setActiveFormatKey(prevKey)
+        }
+    }
+
+    @Test
+    fun paydayMonthRange_andActiveYearMonth_computeBillingCycleCorrectly() {
+        val (startMs, endMs) = CurrencyFormatter.monthRangeMillis(2026, Calendar.FEBRUARY, monthStartDay = 25)
+        val startCal = Calendar.getInstance().apply { timeInMillis = startMs }
+        val endCal = Calendar.getInstance().apply { timeInMillis = endMs }
+
+        assertEquals(2026, startCal.get(Calendar.YEAR))
+        assertEquals(Calendar.FEBRUARY, startCal.get(Calendar.MONTH))
+        assertEquals(25, startCal.get(Calendar.DAY_OF_MONTH))
+
+        assertEquals(2026, endCal.get(Calendar.YEAR))
+        assertEquals(Calendar.MARCH, endCal.get(Calendar.MONTH))
+        assertEquals(25, endCal.get(Calendar.DAY_OF_MONTH))
+
+        // On March 10 with payday 25th, active period belongs to February cycle (25 Feb - 24 Mar)
+        val mar10 = Calendar.getInstance().apply {
+            set(2026, Calendar.MARCH, 10, 12, 0, 0)
+        }.timeInMillis
+        val (activeY, activeM) = CurrencyFormatter.activeYearMonthForDay(25, mar10)
+        assertEquals(2026, activeY)
+        assertEquals(Calendar.FEBRUARY, activeM)
+    }
 }
